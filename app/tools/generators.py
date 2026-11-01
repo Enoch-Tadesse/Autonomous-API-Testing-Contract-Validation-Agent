@@ -322,3 +322,17 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         task_idx += 1
 
     return subtasks
+
+
+def generate_subtasks(endpoints: List[Endpoint]) -> List[SubTask]:
+    """Generate all subtasks across all provided endpoints."""
+    all_subtasks: List[SubTask] = []
+    idx = 1
+    for ep in endpoints:
+        tasks = generate_endpoint_subtasks(ep)
+        for t in tasks:
+            t.id = f"t_{idx:03d}"
+            all_subtasks.append(t)
+            idx += 1
+    return all_subtasks
+

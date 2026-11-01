@@ -18,6 +18,10 @@ class ToolSpec(BaseModel):
     argument_model: Type[BaseModel]
     timeout_s: float = 10.0
 
+    @property
+    def args_model(self) -> Type[BaseModel]:
+        return self.argument_model
+
 
 FALLBACKS: Dict[str, List[str]] = {
     "rag_search": ["web_search"],
@@ -31,6 +35,7 @@ FALLBACKS: Dict[str, List[str]] = {
 
 TOOL_REGISTRY: Dict[str, ToolSpec] = {
     "http_request": ToolSpec(
+
         name="http_request",
         category="function_calling",
         description="Performs HTTP requests with safety allowlist and mutating checks.",
@@ -87,6 +92,8 @@ TOOL_REGISTRY: Dict[str, ToolSpec] = {
         timeout_s=5.0,
     ),
 }
+REGISTRY = TOOL_REGISTRY
+
 
 
 def get_tool(name: str) -> Optional[ToolSpec]:

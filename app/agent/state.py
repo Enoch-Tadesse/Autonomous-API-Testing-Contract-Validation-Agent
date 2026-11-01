@@ -1,6 +1,6 @@
 from __future__ import annotations
 from operator import add
-from typing import Annotated, Any, Literal, Optional, TypedDict
+from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 from pydantic import BaseModel, Field
 
 TaskStatus = Literal["pending", "in_progress", "completed", "failed"]
@@ -10,26 +10,36 @@ NodeName = Literal["planner", "executor", "validator", "meta_tool_handler", "syn
 
 class Expectation(BaseModel):
     status_codes: list[int]
-    basis: Literal["documented", "inferred_source", "inferred_prose"]
-    source_ref: str                      # e.g. "openapi#/paths/~1v1~1restaurants~1nearby/get/responses/400"
+    basis: Literal["documented", "inferred_source", "inferred_prose"] = "documented"
+    source_ref: str = ""                      # e.g. "openapi#/paths/~1v1~1restaurants~1nearby/get/responses/400"
     response_schema: Optional[dict] = None
+
 
 class TestCase(BaseModel):
     __test__ = False
     method: str
-    path: str
+    path: str = ""
+    endpoint: Optional[str] = None
     query: dict[str, Any] = {}
     headers: dict[str, str] = {}
     body: Optional[Any] = None
     mutated_field: Optional[str] = None  # which input was made invalid or boundary
     expectation: Expectation
 
+    def model_post_init(self, __context: Any) -> None:
+        if not self.path and self.endpoint:
+            self.path = self.endpoint
+        elif not self.endpoint and self.path:
+            self.endpoint = self.path
+
+
 class SubTask(BaseModel):
     id: str
     endpoint: str                        # "GET /v1/restaurants/nearby"
     category: Category
-    objective: str
-    priority: int
+    objective: str = ""
+    description: Optional[str] = None
+    priority: int = 0
     status: TaskStatus = "pending"
     outcome: TaskOutcome = "unknown"
     test_case: Optional[TestCase] = None
@@ -38,15 +48,23 @@ class SubTask(BaseModel):
     hypothesis_id: Optional[str] = None
     attempts: int = 0
 
+    def model_post_init(self, __context: Any) -> None:
+        if not self.objective and self.description:
+            self.objective = self.description
+        elif not self.description and self.objective:
+            self.description = self.objective
+
+
 class ToolCallRecord(BaseModel):
     call_id: str                         # "c_0007"
-    subtask_id: str
-    tool: str
-    args: dict[str, Any]                 # redacted
-    started_at: float
-    duration_ms: int
-    status: Literal["ok", "arg_error", "timeout", "tool_error", "empty", "nonzero_exit"]
+    subtask_id: str = ""
+    tool: str = "http_request"
+    args: dict[str, Any] = Field(default_factory=dict)  # redacted
+    started_at: float = 0.0
+    duration_ms: Union[int, float] = 0.0
+    status: Literal["ok", "arg_error", "timeout", "tool_error", "empty", "nonzero_exit"] = "ok"
     error: Optional[str] = None
+
     output_ref: Optional[str] = None     # evidence id holding the output
 
 class CheckResult(BaseModel):
@@ -55,13 +73,23 @@ class CheckResult(BaseModel):
     detail: str
 
 class Evidence(BaseModel):
-    evidence_id: str                     # "e_0007"
-    call_id: str
-    subtask_id: str
-    request: dict[str, Any]              # sanitized
-    response: dict[str, Any]             # status, headers, body (truncated to 8 KB), or tool output
-    checks: list[CheckResult]
+    evidence_id: str = ""                # "e_0007"
+    id: Optional[str] = None
+    call_id: Optional[str] = None
+    subtask_id: Optional[str] = None
+    request: dict[str, Any] = Field(default_factory=dict)
+    response: dict[str, Any] = Field(default_factory=dict)
+    checks: list[CheckResult] = Field(default_factory=list)
     source_doc: Optional[str] = None     # for RAG results: document id and chunk
+    tool: Optional[str] = None
+    status: Optional[str] = None
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.evidence_id and self.id:
+            self.evidence_id = self.id
+        elif not self.id and self.evidence_id:
+            self.id = self.evidence_id
+
 
 class Claim(BaseModel):
     claim_id: str

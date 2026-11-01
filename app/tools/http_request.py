@@ -22,7 +22,11 @@ class ToolResult(BaseModel):
     error: Optional[str] = None
 
 
+_test_client: Optional[httpx.AsyncClient] = None
+
+
 class HttpGateState:
+
     def __init__(self, base_url: str = "http://localhost:9000", allow_mutating: bool = False):
         self.base_url = base_url.rstrip("/")
         self.allow_mutating = allow_mutating
@@ -100,8 +104,8 @@ async def execute_http_request(
         })
 
         try:
-            async with httpx.AsyncClient(timeout=timeout_s) as client:
-                resp = await client.request(
+            if _test_client is not None:
+                resp = await _test_client.request(
                     method=method,
                     url=args.url,
                     params=args.query,
@@ -109,26 +113,37 @@ async def execute_http_request(
                     json=args.body if isinstance(args.body, (dict, list)) else None,
                     content=args.body if isinstance(args.body, (str, bytes)) else None,
                 )
+            else:
+                async with httpx.AsyncClient(timeout=timeout_s) as client:
+                    resp = await client.request(
+                        method=method,
+                        url=args.url,
+                        params=args.query,
+                        headers=args.headers,
+                        json=args.body if isinstance(args.body, (dict, list)) else None,
+                        content=args.body if isinstance(args.body, (str, bytes)) else None,
+                    )
 
-                # Parse body
-                try:
-                    body = resp.json()
-                except Exception:
-                    body = resp.text
+            # Parse body
+            try:
+                body = resp.json()
+            except Exception:
+                body = resp.text
 
-                truncated_body = _truncate_body(body)
+            truncated_body = _truncate_body(body)
 
-                stored_response = {
-                    "status": resp.status_code,
-                    "headers": dict(resp.headers),
-                    "body": truncated_body,
-                }
+            stored_response = {
+                "status": resp.status_code,
+                "headers": dict(resp.headers),
+                "body": truncated_body,
+            }
 
-                return ToolResult(
-                    status="ok",
-                    request=stored_request,
-                    response=stored_response,
-                )
+            return ToolResult(
+                status="ok",
+                request=stored_request,
+                response=stored_response,
+            )
+
 
         except httpx.TimeoutException as e:
             return ToolResult(

@@ -42,7 +42,9 @@ def check_content_type(actual_content_type: Optional[str], expected_content_type
     )
 
 
-def check_json_parse(body: Union[str, bytes]) -> CheckResult:
+def check_json_parse(body: Union[str, bytes, Dict, List]) -> CheckResult:
+    if isinstance(body, (dict, list)):
+        return CheckResult(name="json_parse", passed=True, detail="Body is valid parsed JSON")
     if isinstance(body, bytes):
         try:
             body = body.decode("utf-8")
@@ -53,6 +55,7 @@ def check_json_parse(body: Union[str, bytes]) -> CheckResult:
         return CheckResult(name="json_parse", passed=True, detail="Body successfully parsed as JSON")
     except Exception as e:
         return CheckResult(name="json_parse", passed=False, detail=f"Failed to parse JSON: {str(e)}")
+
 
 
 def check_schema(instance: Any, schema: Optional[Dict[str, Any]]) -> CheckResult:
@@ -127,11 +130,11 @@ def check_exit_code(exit_code: int) -> CheckResult:
 
 
 def check_timeout_or_transport(error: Optional[Any]) -> CheckResult:
-    if error is None:
+    if error is None or error in ("ok", ""):
         return CheckResult(name="timeout_or_transport", passed=True, detail="No transport error or timeout")
-    err_str = str(error).lower()
     return CheckResult(
         name="timeout_or_transport",
         passed=False,
         detail=f"status timeout: Transport or timeout error occurred: {str(error)}",
     )
+

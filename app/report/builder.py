@@ -1,7 +1,9 @@
 from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel
 from app.agent.state import CheckResult, Critique, ExecResult, Finding, SubTask
+
 
 
 def evaluate_finding(
@@ -120,3 +122,26 @@ def classify_result(
         feedback=first_fail.detail if first_fail else feedback_context,
         suggested_action="adjust_args" if first_fail else "accept",
     )
+
+
+class PlannerOutput(BaseModel):
+    tasks_order: List[str]
+    rationale: str
+    meta_actions: List[Any] = []
+
+
+class ToolInvocation(BaseModel):
+    tool: str
+    args: Dict[str, Any]
+    rationale: str
+
+
+class RecommendationItem(BaseModel):
+    title: str
+    description: str
+
+
+class ReportNarrative(BaseModel):
+    summary: str
+    recommendations: List[RecommendationItem] = []
+

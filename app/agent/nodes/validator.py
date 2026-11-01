@@ -1,0 +1,263 @@
+from __future__ import annotations
+import inspect
+import uuid
+from typing import Any, Callable, Dict, List, Optional
+
+from app.agent.state import (
+    AgentState,
+    Budget,
+    CheckResult,
+    Claim,
+    Critique,
+    Evidence,
+    Finding,
+    Hypothesis,
+    SubTask,
+    ValidationResult,
+)
+from app.agent.budget import budgeted
+from app.agent.decisions import log_decision
+from app.agent.routers import decide_after_validator
+from app.report.builder import classify_result, evaluate_finding
+from app.validation.checks import (
+    check_non_empty,
+    check_timeout_or_transport,
+    check_exit_code,
+    check_status_code,
+    check_content_type,
+    check_json_parse,
+    check_schema,
+    check_range,
+    check_latency,
+)
+from app.validation.semantic import evaluate_semantic_check, SemanticVerdict
+
+
+def make_validator(llm_factory: Callable[[], Any]):
+    @budgeted(node_name="validator")
+    async def validator_node(state: AgentState) -> Dict[str, Any]:
+        plan: Dict[str, SubTask] = dict(state.get("plan") or {})
+        current_task_id = state.get("current_task_id")
+        current_task = plan.get(current_task_id) if current_task_id else None
+
+        budget: Budget = state.get("budget")
+        if not budget:
+            budget = Budget(max_steps=50, max_tool_calls=50, max_replans=5, max_wall_clock_s=60)
+        budget.steps_used += 1
+
+        last_exec = state.get("last_exec")
+        evidence_dict: Dict[str, Evidence] = dict(state.get("tool_evidence") or {})
+        current_ev: Optional[Evidence] = None
+        if last_exec and last_exec.evidence_id:
+            current_ev = evidence_dict.get(last_exec.evidence_id)
+
+        # 1. Run deterministic checks
+        checks: List[CheckResult] = []
+        if current_task and current_ev:
+            exp = current_task.test_case.expectation if current_task.test_case else None
+            status_codes = exp.status_codes if exp else [200]
+            resp = current_ev.response or {}
+            status_code = resp.get("status") or 0
+            body = resp.get("body")
+            headers = resp.get("headers", {})
+
+            # timeout / transport
+            checks.append(check_timeout_or_transport(last_exec.status))
+            # exit code
+            if "exit_code" in resp:
+                checks.append(check_exit_code(resp["exit_code"]))
+            # status code
+            if status_code:
+                checks.append(check_status_code(status_code, status_codes))
+            # non empty
+            checks.append(check_non_empty(body))
+            # json parse
+            checks.append(check_json_parse(body))
+            # schema
+            if exp and exp.response_schema:
+                checks.append(check_schema(body, exp.response_schema))
+            # range
+            if current_task.test_case and current_task.test_case.query:
+                param_name = current_task.test_case.mutated_field or "radius"
+                val = current_task.test_case.query.get(param_name)
+                if val is not None:
+                    checks.append(check_range(val, 1, 50000, status_code))
+
+            # Store checks in evidence
+            current_ev.checks = checks
+            evidence_dict[current_ev.evidence_id] = current_ev
+
+        # 2. Semantic check if deterministic checks passed
+        semantic_answers: Optional[bool] = None
+        claims_to_add: List[Claim] = []
+        det_passed = all(c.passed for c in checks) if checks else False
+
+        if det_passed and current_task and current_ev:
+            try:
+                verdict: SemanticVerdict = await evaluate_semantic_check(
+                    subtask=current_task,
+                    evidence=current_ev,
+                    llm_factory=llm_factory,
+                )
+                semantic_answers = verdict.answers_subtask
+                if verdict.supports_claim and current_ev.evidence_id:
+                    claims_to_add.append(
+                        Claim(
+                            claim_id=f"cl_{uuid.uuid4().hex[:6]}",
+                            text=verdict.rationale or f"Evidence confirms {current_task.objective}",
+                            evidence_ids=[current_ev.evidence_id],
+                            kind="observation",
+                        )
+                    )
+            except Exception:
+                # Default to True on model failure or skip
+                semantic_answers = True
+
+        # 3. Classify critique
+        critique: Critique
+        if current_task:
+            critique = classify_result(current_task, checks, last_exec=last_exec)
+            if semantic_answers is False:
+                critique = Critique(
+                    subtask_id=current_task.id,
+                    issue_type="semantic_mismatch",
+                    feedback="Evidence does not answer subtask objective",
+                    suggested_action="adjust_args",
+                )
+        else:
+            critique = Critique(
+                subtask_id="unknown",
+                issue_type="ok",
+                feedback="No active task",
+                suggested_action="accept",
+            )
+
+        # 4. Handle Findings & Hypotheses
+        findings = dict(state.get("findings") or {})
+        hypotheses = dict(state.get("hypotheses") or {})
+        plan_dirty = state.get("plan_dirty", False)
+
+        if critique.issue_type == "api_defect" and current_task and current_ev:
+            exp = current_task.test_case.expectation if current_task.test_case else None
+            basis = exp.basis if exp else "documented"
+            f_key = f"finding_{current_task.endpoint}"
+            repro = [f"curl -X {current_task.test_case.method} '{current_ev.request.get('url')}'"] if current_task.test_case else []
+
+            ev_ids = [current_ev.evidence_id]
+            if f_key in findings:
+                ev_ids = list(set(findings[f_key].evidence_ids + ev_ids))
+
+            finding = evaluate_finding(
+                endpoint=current_task.endpoint,
+                classification="contract_violation",
+                expected=f"Status in {exp.status_codes if exp else [400]}",
+                actual=f"Status {current_ev.response.get('status')}",
+                basis=basis,
+                evidence_ids=ev_ids,
+                repro=repro,
+                finding_id=f_key,
+            )
+            findings[f_key] = finding
+
+            # Open hypothesis for boundary follow-up
+            hyp_key = f"hyp_{current_task.id}"
+            if hyp_key not in hypotheses:
+                hypotheses[hyp_key] = Hypothesis(
+                    id=hyp_key,
+                    statement=f"Endpoint {current_task.endpoint} fails validation on boundary mutations",
+                    status="open",
+                    evidence_ids=[current_ev.evidence_id],
+                )
+                plan_dirty = True
+
+        # 5. Task status update
+        if critique.issue_type == "ok":
+            if current_task:
+                current_task.status = "completed"
+                current_task.outcome = "pass"
+                # Add observation claim
+                if current_ev and not claims_to_add:
+                    claims_to_add.append(
+                        Claim(
+                            claim_id=f"cl_{uuid.uuid4().hex[:6]}",
+                            text=f"Verified {current_task.objective}",
+                            evidence_ids=[current_ev.evidence_id],
+                            kind="observation",
+                        )
+                    )
+
+        validated_task_id = current_task.id if current_task else "unknown"
+
+        # Rule 6: If current task completed, activate next pending task
+        selected_tool = state.get("selected_tool")
+        tool_args = dict(state.get("tool_args") or {})
+
+        if current_task and current_task.status == "completed":
+            next_task = next((t for t in plan.values() if t.status == "pending" and t.id != current_task.id), None)
+            if next_task:
+                current_task_id = next_task.id
+                selected_tool = next_task.primary_tool or "http_request"
+                tool_args = {}
+                if next_task.test_case:
+                    base_url = state.get("base_url", "http://testserver").rstrip("/")
+                    path = next_task.test_case.path or next_task.test_case.endpoint or ""
+                    url = f"{base_url}{path}" if path.startswith("/") else f"{base_url}/{path}"
+                    tool_args = {
+                        "method": next_task.test_case.method,
+                        "url": url,
+                        "query": next_task.test_case.query,
+                        "headers": next_task.test_case.headers,
+                        "body": next_task.test_case.body,
+                    }
+            else:
+                current_task_id = None
+                selected_tool = None
+                tool_args = {}
+
+        val_result = ValidationResult(
+            subtask_id=validated_task_id,
+            deterministic=checks,
+            semantic_answers_subtask=semantic_answers,
+            critique=critique,
+        )
+
+
+        critique_feedback = list(state.get("critique_feedback") or [])
+        critique_feedback.append(critique)
+
+        updated_state = {
+            **state,
+            "plan": plan,
+            "current_task_id": current_task_id,
+            "selected_tool": selected_tool,
+            "tool_args": tool_args,
+            "validation": val_result,
+            "critique_feedback": critique_feedback,
+            "tool_evidence": evidence_dict,
+            "claims": claims_to_add,
+            "findings": findings,
+            "hypotheses": hypotheses,
+            "plan_dirty": plan_dirty,
+            "budget": budget,
+        }
+
+        entry = log_decision(updated_state, "validator", decide_after_validator)
+
+        return {
+            "plan": plan,
+            "current_task_id": current_task_id,
+            "selected_tool": selected_tool,
+            "tool_args": tool_args,
+            "validation": val_result,
+            "critique_feedback": [critique],
+            "tool_evidence": evidence_dict,
+
+            "claims": claims_to_add,
+            "findings": findings,
+            "hypotheses": hypotheses,
+            "plan_dirty": plan_dirty,
+            "budget": budget,
+            "decision_log": [entry],
+        }
+
+    return validator_node

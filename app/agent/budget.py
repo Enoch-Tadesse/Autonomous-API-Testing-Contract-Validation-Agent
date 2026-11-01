@@ -19,22 +19,28 @@ def budget_exhausted(state: AgentState | dict[str, Any]) -> Optional[str]:
     return None
 
 
-def budgeted(node_fn: Callable) -> Callable:
-    is_async = inspect.iscoroutinefunction(node_fn)
-
-    if is_async:
-        @functools.wraps(node_fn)
-        async def async_wrapper(state: AgentState, *args: Any, **kwargs: Any) -> Any:
-            b = state.get("budget")
-            if b:
-                b.steps_used += 1
-            return await node_fn(state, *args, **kwargs)
-        return async_wrapper
+def budgeted(fn_or_node_name: Optional[Any] = None, **kwargs: Any) -> Callable:
+    if callable(fn_or_node_name):
+        node_fn = fn_or_node_name
+        is_async = inspect.iscoroutinefunction(node_fn)
+        if is_async:
+            @functools.wraps(node_fn)
+            async def async_wrapper(state: AgentState, *args: Any, **kw: Any) -> Any:
+                b = state.get("budget")
+                if b:
+                    b.steps_used += 1
+                return await node_fn(state, *args, **kw)
+            return async_wrapper
+        else:
+            @functools.wraps(node_fn)
+            def sync_wrapper(state: AgentState, *args: Any, **kw: Any) -> Any:
+                b = state.get("budget")
+                if b:
+                    b.steps_used += 1
+                return node_fn(state, *args, **kw)
+            return sync_wrapper
     else:
-        @functools.wraps(node_fn)
-        def sync_wrapper(state: AgentState, *args: Any, **kwargs: Any) -> Any:
-            b = state.get("budget")
-            if b:
-                b.steps_used += 1
-            return node_fn(state, *args, **kwargs)
-        return sync_wrapper
+        def decorator(node_fn: Callable) -> Callable:
+            return budgeted(node_fn)
+        return decorator
+

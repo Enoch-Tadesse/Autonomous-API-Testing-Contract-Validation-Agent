@@ -123,9 +123,10 @@ def decide_after_validator(state: AgentState) -> RouteDecision:
 
     val = state.get("validation")
     critique = val.critique if val else None
-    task_id = state.get("current_task_id")
+    task_id = (val.subtask_id if val and val.subtask_id != "unknown" else None) or state.get("current_task_id")
     tool = state.get("selected_tool", "http_request")
     key = f"{task_id}:{tool}"
+
 
     budget = state.get("budget")
     max_retries = budget.max_retries_per_tool if budget else 2
@@ -183,29 +184,14 @@ def decide_after_validator(state: AgentState) -> RouteDecision:
             next_node="executor",
         )
 
-    # Rule 7: no pending tasks
-    if not _has_pending_tasks(plan, exclude_id=task_id):
-        # Also check if any task is still runnable
-        if not _has_runnable_tasks(plan):
-            return RouteDecision(
-                decision="complete_synthesis",
-                reason="All tasks in plan reached terminal state; generating report",
-                next_node="synthesizer",
-            )
-
-    # Rule 8: give_up or attempts exhausted
-    if _has_pending_tasks(plan, exclude_id=task_id):
-        return RouteDecision(
-            decision="task_exhausted_continue",
-            reason="Task attempts exhausted; moving to next pending task",
-            next_node="executor",
-        )
-
+    # Rule 7: no pending or runnable tasks remain
     return RouteDecision(
-        decision="all_tasks_exhausted",
-        reason="No further runnable tasks remain; moving to synthesis",
+        decision="complete_synthesis",
+        reason="All tasks in plan reached terminal state; generating report",
         next_node="synthesizer",
     )
+
+
 
 
 def decide_after_meta(state: AgentState) -> RouteDecision:
