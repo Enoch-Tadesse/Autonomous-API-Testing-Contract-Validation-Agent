@@ -25,50 +25,78 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
         clarifications = list(state.get("clarifications") or [])
         status = state.get("status", "running")
 
-        if pending_meta:
-            action_name = pending_meta.name
-            args = pending_meta.args or {}
+        selected_tool = state.get("selected_tool")
+        tool_args = dict(state.get("tool_args") or {})
+        retry_count = dict(state.get("retry_count") or {})
 
-            if action_name == "update_plan":
-                # Apply plan modifications
-                ops = args.get("ops", [])
-                for op in ops:
-                    op_type = op.get("op")
-                    task_data = op.get("task")
-                    if op_type == "add" and task_data:
-                        task = SubTask(**task_data) if isinstance(task_data, dict) else task_data
-                        plan[task.id] = task
-                has_runnable = any(t.status in ("pending", "in_progress") for t in plan.values())
-                meta_result = {"next_node": "executor" if has_runnable else "planner"}
+        is_select_tool = (pending_meta and pending_meta.name == "select_tool")
+        if not is_select_tool and not pending_meta:
+            d_log = state.get("decision_log") or []
+            if d_log and "switch_tool" in d_log[-1].decision:
+                is_select_tool = True
 
-            elif action_name == "select_tool":
-                curr_tool = state.get("selected_tool", "http_request")
-                fallbacks = FALLBACKS.get(curr_tool, [])
-                th = state.get("tool_health", {})
-                next_tool = next((t for t in fallbacks if not th.get(t, {}).get("disabled", False)), None)
-                if next_tool:
-                    meta_result = {"next_node": "executor", "selected_tool": next_tool}
-                else:
-                    meta_result = {"next_node": "planner"}
+        if pending_meta and pending_meta.name == "update_plan":
+            # Apply plan modifications
+            ops = (pending_meta.args or {}).get("ops", [])
+            for op in ops:
+                op_type = op.get("op")
+                task_data = op.get("task")
+                if op_type == "add" and task_data:
+                    task = SubTask(**task_data) if isinstance(task_data, dict) else task_data
+                    plan[task.id] = task
+            has_runnable = any(t.status in ("pending", "in_progress") for t in plan.values())
+            meta_result = {"next_node": "executor" if has_runnable else "planner"}
 
-            elif action_name == "request_clarification":
-                if config.get("interactive", False):
-                    answer = interrupt({"question": args.get("question", ""), "options": args.get("options", [])})
-                    clarifications.append({"question": args.get("question"), "answer": answer})
-                    meta_result = {"next_node": "planner"}
-                else:
-                    # Non-interactive: mark current task inconclusive
-                    curr_task_id = state.get("current_task_id")
-                    if curr_task_id and curr_task_id in plan:
-                        plan[curr_task_id].status = "completed"
-                        plan[curr_task_id].outcome = "inconclusive"
-                    meta_result = {"next_node": "planner"}
+        elif is_select_tool:
+            curr_tool = state.get("selected_tool", "http_request")
+            fallbacks = FALLBACKS.get(curr_tool, [])
+            th = state.get("tool_health", {})
+            next_tool = next((t for t in fallbacks if not th.get(t, {}).get("disabled", False)), None)
+            if next_tool:
+                selected_tool = next_tool
+                curr_task_id = state.get("current_task_id")
+                if curr_task_id:
+                    retry_count[f"{curr_task_id}:{next_tool}"] = 0
 
-            elif action_name == "delegate_test":
-                meta_result = {"next_node": "validator"}
+                # Adapt args for next tool
+                if next_tool == "web_search":
+                    tool_args = {"query": tool_args.get("query", "api documentation")}
+                elif next_tool == "rag_search":
+                    tool_args = {"query": tool_args.get("query", "spec requirements")}
+                elif next_tool == "read_file":
+                    cmd_args = tool_args.get("args", [])
+                    cmd = tool_args.get("command", "")
+                    target_f = cmd_args[-1] if cmd_args else (cmd[-1] if isinstance(cmd, list) else (cmd if isinstance(cmd, str) and cmd != "cat" else "openapi.yaml"))
+                    tool_args = {"file_path": target_f, "path": target_f}
+                elif next_tool == "run_python":
+                    tool_args = {"code": "print('query fallback')"}
+                elif next_tool == "deterministic_generators":
+                    tool_args = {}
 
+                meta_result = {
+                    "next_node": "executor",
+                    "decision": "switch_tool",
+                    "reason": f"Switched tool from {curr_tool} to {next_tool} via FALLBACKS",
+                }
             else:
                 meta_result = {"next_node": "planner"}
+
+        elif pending_meta and pending_meta.name == "request_clarification":
+            args = pending_meta.args or {}
+            if config.get("interactive", False):
+                answer = interrupt({"question": args.get("question", ""), "options": args.get("options", [])})
+                clarifications.append({"question": args.get("question"), "answer": answer})
+                meta_result = {"next_node": "planner"}
+            else:
+                # Non-interactive: mark current task inconclusive
+                curr_task_id = state.get("current_task_id")
+                if curr_task_id and curr_task_id in plan:
+                    plan[curr_task_id].status = "completed"
+                    plan[curr_task_id].outcome = "inconclusive"
+                meta_result = {"next_node": "planner"}
+
+        elif pending_meta and pending_meta.name == "delegate_test":
+            meta_result = {"next_node": "validator"}
 
         else:
             meta_result = {"next_node": "planner"}
@@ -76,6 +104,9 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
         updated_state = {
             **state,
             "plan": plan,
+            "selected_tool": selected_tool,
+            "tool_args": tool_args,
+            "retry_count": retry_count,
             "budget": budget,
             "pending_meta": None,
             "meta_result": meta_result,
@@ -87,6 +118,9 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
 
         return {
             "plan": plan,
+            "selected_tool": selected_tool,
+            "tool_args": tool_args,
+            "retry_count": retry_count,
             "budget": budget,
             "pending_meta": None,
             "meta_result": meta_result,

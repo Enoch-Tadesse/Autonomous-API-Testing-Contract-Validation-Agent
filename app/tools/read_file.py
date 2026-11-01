@@ -1,14 +1,21 @@
 from __future__ import annotations
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Any
 from pydantic import BaseModel
 
 
 class ReadFileArgs(BaseModel):
-    file_path: str
+    file_path: str = ""
+    path: Optional[str] = None
     workspace_dir: str = "workspace"
     max_bytes: int = 8192
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.file_path and self.path:
+            self.file_path = self.path
+        elif not self.path and self.file_path:
+            self.path = self.file_path
 
 
 class ReadFileResult(BaseModel):

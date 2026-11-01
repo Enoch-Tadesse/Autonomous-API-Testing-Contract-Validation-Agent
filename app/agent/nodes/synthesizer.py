@@ -14,7 +14,9 @@ from app.report.render import render_report_markdown, render_report_json
 
 def make_synthesizer(llm_factory: Callable[[], Any]):
     async def synthesizer_node(state: AgentState) -> Dict[str, Any]:
-        is_partial = budget_exhausted(state) or bool(state.get("stop_reason"))
+        b_exhausted = budget_exhausted(state)
+        stop_reason = b_exhausted or state.get("stop_reason")
+        is_partial = bool(stop_reason)
         final_status = "partial" if is_partial else "complete"
 
         claims = list(state.get("claims") or [])
@@ -55,6 +57,7 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
         state_for_render = {
             **state,
             "status": final_status,
+            "stop_reason": stop_reason,
             "claims": valid_claims,
             "narrative": narrative,
         }
@@ -86,6 +89,7 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
         return {
             "claims": valid_claims,
             "status": final_status,
+            "stop_reason": stop_reason,
             "decision_log": [entry],
         }
 

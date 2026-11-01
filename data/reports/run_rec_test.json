@@ -1,0 +1,53 @@
+{
+  "run_id": "run_rec_test",
+  "base_url": "http://testserver",
+  "status": "partial",
+  "stop_reason": "step_budget",
+  "budget": {
+    "max_steps": 1,
+    "max_tool_calls": 10,
+    "max_replans": 5,
+    "max_wall_clock_s": 60,
+    "max_retries_per_tool": 2,
+    "max_attempts_per_task": 4,
+    "steps_used": 2,
+    "tool_calls_used": 0,
+    "replans_used": 0,
+    "started_at": 0.0
+  },
+  "findings": [],
+  "claims": [],
+  "evidence_index": {},
+  "tasks": {
+    "t_done": {
+      "id": "t_done",
+      "endpoint": "/done",
+      "category": "schema",
+      "objective": "Done objective",
+      "description": "Done objective",
+      "priority": 0,
+      "status": "completed",
+      "outcome": "pass",
+      "test_case": null,
+      "primary_tool": "http_request",
+      "parent_id": null,
+      "hypothesis_id": null,
+      "attempts": 0
+    },
+    "t_pending": {
+      "id": "t_pending",
+      "endpoint": "/pending",
+      "category": "boundary",
+      "objective": "Pending objective",
+      "description": "Pending objective",
+      "priority": 0,
+      "status": "in_progress",
+      "outcome": "unknown",
+      "test_case": null,
+      "primary_tool": "http_request",
+      "parent_id": null,
+      "hypothesis_id": null,
+      "attempts": 0
+    }
+  }
+}

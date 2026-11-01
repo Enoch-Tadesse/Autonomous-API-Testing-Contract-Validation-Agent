@@ -68,12 +68,14 @@ def make_planner(llm_factory: Callable[[], Any]):
             plan_dirty = False
 
             # Check open hypotheses for follow-up boundary tasks
-            hypotheses = state.get("hypotheses", {})
+            hypotheses = dict(state.get("hypotheses") or {})
             for hyp_id, hyp in hypotheses.items():
                 if hyp.status == "open":
                     # Generate follow-up tasks if not already created
+                    follow_up_ids = []
                     for val in [0, -1, 50001]:
                         f_id = f"followup_hyp_{hyp_id}_{val}"
+                        follow_up_ids.append(f_id)
                         if f_id not in plan:
                             plan[f_id] = SubTask(
                                 id=f_id,
@@ -86,8 +88,9 @@ def make_planner(llm_factory: Callable[[], Any]):
                                     path="/v1/restaurants/nearby",
                                     query={"lat": 37.77, "lng": -122.41, "radius": val},
                                     expectation=Expectation(status_codes=[400], basis="documented"),
-                                )
+                                ),
                             )
+                    hyp.follow_up_task_ids = follow_up_ids
 
         # 2. Select next task
         current_task_id = state.get("current_task_id")
@@ -109,6 +112,26 @@ def make_planner(llm_factory: Callable[[], Any]):
 
         if current_task:
             selected_tool = current_task.primary_tool or "http_request"
+            tool_health = state.get("tool_health", {})
+            if tool_health.get(selected_tool, {}).get("disabled", False):
+                from app.tools.registry import FALLBACKS
+                fallbacks = FALLBACKS.get(selected_tool, [])
+                next_tool = next((t for t in fallbacks if not tool_health.get(t, {}).get("disabled", False)), None)
+                if next_tool:
+                    selected_tool = next_tool
+                else:
+                    current_task.status = "completed"
+                    current_task.outcome = "inconclusive"
+                    next_task = next((t for t in plan.values() if t.status == "pending" and t.id != current_task.id), None)
+                    if next_task:
+                        next_task.status = "in_progress"
+                        current_task = next_task
+                        current_task_id = next_task.id
+                        selected_tool = next_task.primary_tool or "http_request"
+                    else:
+                        current_task = None
+                        current_task_id = None
+                        selected_tool = None
             if current_task.test_case:
                 base_url = state.get("base_url", "http://testserver").rstrip("/")
                 path = current_task.test_case.path or current_task.test_case.endpoint or ""

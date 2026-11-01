@@ -3,3 +3,5 @@ testing_guide.md
 skills-lock.json
 .agents
 phases.md
+.venv
+.pytest_cache

@@ -94,10 +94,11 @@ def make_validator(llm_factory: Callable[[], Any]):
 
         if det_passed and current_task and current_ev:
             try:
+                llm = llm_factory()
                 verdict: SemanticVerdict = await evaluate_semantic_check(
                     subtask=current_task,
                     evidence=current_ev,
-                    llm_factory=llm_factory,
+                    llm=llm,
                 )
                 semantic_answers = verdict.answers_subtask
                 if verdict.supports_claim and current_ev.evidence_id:
@@ -170,7 +171,28 @@ def make_validator(llm_factory: Callable[[], Any]):
                 )
                 plan_dirty = True
 
+        # Check if current task was a follow-up for a hypothesis
+        parent_hyp_id = current_task.parent_id if current_task else None
+        if parent_hyp_id and parent_hyp_id in hypotheses:
+            hyp = hypotheses[parent_hyp_id]
+            if hyp.status == "open":
+                if critique.issue_type == "ok":
+                    hyp.status = "refuted"
+                    # Remove tentative findings for this endpoint that are not confirmed
+                    findings = {k: f for k, f in findings.items() if not (k.endswith(current_task.endpoint) and f.status != "confirmed")}
+                elif critique.issue_type == "api_defect":
+                    hyp.status = "confirmed"
+
         # 5. Task status update
+        max_retries = budget.max_retries_per_tool if budget else 2
+        max_attempts = budget.max_attempts_per_task if budget else 4
+        cur_tool = state.get("selected_tool") or (current_task.primary_tool if current_task else "http_request")
+        retry_key = f"{current_task.id}:{cur_tool}" if current_task else ""
+        retries_used = state.get("retry_count", {}).get(retry_key, 0)
+        attempts = current_task.attempts if current_task else 0
+        from app.tools.registry import FALLBACKS
+        has_fallback = bool(FALLBACKS.get(cur_tool, []))
+
         if critique.issue_type == "ok":
             if current_task:
                 current_task.status = "completed"
@@ -185,14 +207,25 @@ def make_validator(llm_factory: Callable[[], Any]):
                             kind="observation",
                         )
                     )
+        elif (retries_used >= max_retries or attempts >= max_attempts) and not has_fallback:
+            if current_task:
+                current_task.status = "completed"
+                if critique.issue_type == "infra_failure" or (last_exec and last_exec.status in ("timeout", "tool_error")):
+                    current_task.outcome = "inconclusive"
+                else:
+                    current_task.outcome = "fail"
+        elif critique.suggested_action == "replan" and budget.replans_used >= budget.max_replans:
+            if current_task:
+                current_task.status = "completed"
+                current_task.outcome = "inconclusive"
 
         validated_task_id = current_task.id if current_task else "unknown"
 
-        # Rule 6: If current task completed, activate next pending task
+        # Rule 6: If current task completed/terminal, activate next pending task
         selected_tool = state.get("selected_tool")
         tool_args = dict(state.get("tool_args") or {})
 
-        if current_task and current_task.status == "completed":
+        if current_task and current_task.status in ("completed", "failed"):
             next_task = next((t for t in plan.values() if t.status == "pending" and t.id != current_task.id), None)
             if next_task:
                 current_task_id = next_task.id

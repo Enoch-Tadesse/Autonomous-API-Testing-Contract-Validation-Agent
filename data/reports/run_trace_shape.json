@@ -1,0 +1,1108 @@
+{
+  "run_id": "run_trace_shape",
+  "base_url": "http://testserver",
+  "status": "partial",
+  "stop_reason": "step_budget",
+  "budget": {
+    "max_steps": 30,
+    "max_tool_calls": 30,
+    "max_replans": 3,
+    "max_wall_clock_s": 30,
+    "max_retries_per_tool": 2,
+    "max_attempts_per_task": 4,
+    "steps_used": 30,
+    "tool_calls_used": 7,
+    "replans_used": 1,
+    "started_at": 0.0
+  },
+  "findings": [
+    {
+      "id": "finding_/v1/restaurants/nearby",
+      "classification": "contract_violation",
+      "status": "confirmed",
+      "severity": "medium",
+      "endpoint": "/v1/restaurants/nearby",
+      "expected": "Status in [400]",
+      "actual": "Status 200",
+      "expectation_basis": "documented",
+      "evidence_ids": [
+        "ev_eb1593",
+        "ev_5225eb",
+        "ev_e2a710",
+        "ev_89ae89",
+        "ev_36b46b"
+      ],
+      "repro": [
+        "curl -X GET 'http://testserver/v1/restaurants/nearby'"
+      ]
+    }
+  ],
+  "claims": [],
+  "evidence_index": {
+    "ev_22f888": {
+      "evidence_id": "ev_22f888",
+      "id": "ev_22f888",
+      "call_id": "c_d531d3",
+      "subtask_id": "t_radius",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -100
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {},
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": false,
+          "detail": "status timeout: Transport or timeout error occurred: timeout"
+        },
+        {
+          "name": "non_empty",
+          "passed": false,
+          "detail": "Expected non-empty body, got empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": false,
+          "detail": "Failed to parse JSON: the JSON object must be str, bytes or bytearray, not NoneType"
+        },
+        {
+          "name": "range",
+          "passed": true,
+          "detail": "Out of bounds value -100 outside [1, 50000] was rejected with 0"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "timeout"
+    },
+    "ev_89ae89": {
+      "evidence_id": "ev_89ae89",
+      "id": "ev_89ae89",
+      "call_id": "c_a8bc22",
+      "subtask_id": "t_radius",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -100
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": false,
+          "detail": "Status mismatch: expected [400], got 200"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        },
+        {
+          "name": "range",
+          "passed": false,
+          "detail": "Range violated: value -100 outside [1, 50000] was accepted with 200"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_36b46b": {
+      "evidence_id": "ev_36b46b",
+      "id": "ev_36b46b",
+      "call_id": "c_7d5826",
+      "subtask_id": "t_radius",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -100
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": false,
+          "detail": "Status mismatch: expected [400], got 200"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        },
+        {
+          "name": "range",
+          "passed": false,
+          "detail": "Range violated: value -100 outside [1, 50000] was accepted with 200"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_e2a710": {
+      "evidence_id": "ev_e2a710",
+      "id": "ev_e2a710",
+      "call_id": "c_bb3244",
+      "subtask_id": "t_radius",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -100
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": false,
+          "detail": "Status mismatch: expected [400], got 200"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        },
+        {
+          "name": "range",
+          "passed": false,
+          "detail": "Range violated: value -100 outside [1, 50000] was accepted with 200"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_eb1593": {
+      "evidence_id": "ev_eb1593",
+      "id": "ev_eb1593",
+      "call_id": "c_7195d8",
+      "subtask_id": "followup_hyp_hyp_t_radius_0",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": 0
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": false,
+          "detail": "Status mismatch: expected [400], got 200"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        },
+        {
+          "name": "range",
+          "passed": false,
+          "detail": "Range violated: value 0 outside [1, 50000] was accepted with 200"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_5225eb": {
+      "evidence_id": "ev_5225eb",
+      "id": "ev_5225eb",
+      "call_id": "c_ae94f2",
+      "subtask_id": "followup_hyp_hyp_t_radius_0",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": 0
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": false,
+          "detail": "Status mismatch: expected [400], got 200"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        },
+        {
+          "name": "range",
+          "passed": false,
+          "detail": "Range violated: value 0 outside [1, 50000] was accepted with 200"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_2accc3": {
+      "evidence_id": "ev_2accc3",
+      "id": "ev_2accc3",
+      "call_id": "c_62ab36",
+      "subtask_id": "followup_hyp_hyp_t_radius_0",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": 0
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    }
+  },
+  "tasks": {
+    "t_radius": {
+      "id": "t_radius",
+      "endpoint": "/v1/restaurants/nearby",
+      "category": "boundary",
+      "objective": "Verify nearby radius min boundary",
+      "description": "Verify nearby radius min boundary",
+      "priority": 0,
+      "status": "completed",
+      "outcome": "fail",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/nearby",
+        "endpoint": "/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -100
+        },
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            400
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": null,
+      "hypothesis_id": null,
+      "attempts": 4
+    },
+    "followup_hyp_hyp_t_radius_0": {
+      "id": "followup_hyp_hyp_t_radius_0",
+      "endpoint": "/v1/restaurants/nearby",
+      "category": "boundary",
+      "objective": "Follow-up for hypothesis hyp_t_radius: radius=0",
+      "description": "Follow-up for hypothesis hyp_t_radius: radius=0",
+      "priority": 0,
+      "status": "in_progress",
+      "outcome": "unknown",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/nearby",
+        "endpoint": "/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": 0
+        },
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            400
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": "hyp_t_radius",
+      "hypothesis_id": null,
+      "attempts": 3
+    },
+    "followup_hyp_hyp_t_radius_-1": {
+      "id": "followup_hyp_hyp_t_radius_-1",
+      "endpoint": "/v1/restaurants/nearby",
+      "category": "boundary",
+      "objective": "Follow-up for hypothesis hyp_t_radius: radius=-1",
+      "description": "Follow-up for hypothesis hyp_t_radius: radius=-1",
+      "priority": 0,
+      "status": "pending",
+      "outcome": "unknown",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/nearby",
+        "endpoint": "/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": -1
+        },
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            400
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": "hyp_t_radius",
+      "hypothesis_id": null,
+      "attempts": 0
+    },
+    "followup_hyp_hyp_t_radius_50001": {
+      "id": "followup_hyp_hyp_t_radius_50001",
+      "endpoint": "/v1/restaurants/nearby",
+      "category": "boundary",
+      "objective": "Follow-up for hypothesis hyp_t_radius: radius=50001",
+      "description": "Follow-up for hypothesis hyp_t_radius: radius=50001",
+      "priority": 0,
+      "status": "pending",
+      "outcome": "unknown",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/nearby",
+        "endpoint": "/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41,
+          "radius": 50001
+        },
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            400
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": "hyp_t_radius",
+      "hypothesis_id": null,
+      "attempts": 0
+    }
+  }
+}

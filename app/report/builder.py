@@ -100,10 +100,21 @@ def classify_result(
             suggested_action="adjust_args",
         )
 
-    # 3. Check for API defects: status_code or schema or range failures
+    # 3. Check for API defects or test construction errors
     status_fail = next((c for c in failed_checks if c.name == "status_code"), None)
     schema_fail = next((c for c in failed_checks if c.name == "schema"), None)
     range_fail = next((c for c in failed_checks if c.name == "range"), None)
+
+    if status_fail and subtask.test_case and subtask.test_case.expectation:
+        exp_codes = subtask.test_case.expectation.status_codes
+        if 200 in exp_codes and not any(c in exp_codes for c in (400, 422)):
+            if "got 400" in status_fail.detail or "got 422" in status_fail.detail:
+                return Critique(
+                    subtask_id=subtask.id,
+                    issue_type="test_construction_error",
+                    feedback=f"Request rejected with 400/422 on expected 200 (test construction error): {status_fail.detail}",
+                    suggested_action="adjust_args",
+                )
 
     if status_fail or schema_fail or range_fail:
         fail_detail = (status_fail or schema_fail or range_fail).detail  # type: ignore

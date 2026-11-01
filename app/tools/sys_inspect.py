@@ -2,8 +2,8 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
-from typing import List, Optional
-from pydantic import BaseModel, Field
+from typing import List, Optional, Any
+from pydantic import BaseModel, Field, model_validator
 
 ALLOWLISTED_COMMANDS = {"ls", "cat", "head", "tail", "grep", "wc", "docker"}
 FORBIDDEN_SHELL_CHARS = {";", "&", "|", ">", "<", "$", "`", "\n", "(", ")"}
@@ -14,6 +14,19 @@ class SysInspectArgs(BaseModel):
     args: List[str] = Field(default_factory=list)
     workspace_dir: str = "workspace"
     timeout_s: float = 5.0
+
+    @model_validator(mode="before")
+    def _coerce_list_command(cls, values: Any) -> Any:
+        if isinstance(values, dict):
+            cmd = values.get("command")
+            if isinstance(cmd, list):
+                if cmd:
+                    values["command"] = cmd[0]
+                    if not values.get("args") and len(cmd) > 1:
+                        values["args"] = cmd[1:]
+                else:
+                    values["command"] = ""
+        return values
 
 
 class SysInspectResult(BaseModel):

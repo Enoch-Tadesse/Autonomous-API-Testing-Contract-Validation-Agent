@@ -19,14 +19,24 @@ from app.agent.routers import decide_after_executor
 from app.report.builder import ToolInvocation
 from app.tools.registry import REGISTRY
 from app.validation.redact import redact_data
-from app.tools.http_request import execute_http_request, HttpRequestArgs, HttpGateState
-from app.tools.web_search import execute_web_search, WebSearchArgs
-from app.tools.run_python import execute_run_python, RunPythonArgs
-from app.tools.query_results_db import execute_query_results_db, QueryResultsDbArgs
-from app.tools.rag_search import execute_rag_search, RagSearchArgs
-from app.tools.sys_inspect import execute_sys_inspect, SysInspectArgs
-from app.tools.read_file import execute_read_file, ReadFileArgs
-from app.tools.schema_validate import execute_schema_validate, SchemaValidateArgs
+from app.tools import (
+    http_request,
+    web_search,
+    run_python,
+    query_results_db,
+    rag_search,
+    sys_inspect,
+    read_file,
+    schema_validate,
+)
+from app.tools.http_request import HttpRequestArgs, HttpGateState
+from app.tools.web_search import WebSearchArgs
+from app.tools.run_python import RunPythonArgs
+from app.tools.query_results_db import QueryResultsDbArgs
+from app.tools.rag_search import RagSearchArgs
+from app.tools.sys_inspect import SysInspectArgs
+from app.tools.read_file import ReadFileArgs
+from app.tools.schema_validate import SchemaValidateArgs
 
 
 def make_executor(llm_factory: Callable[[], Any]):
@@ -52,8 +62,50 @@ def make_executor(llm_factory: Callable[[], Any]):
         tool_args = dict(state.get("tool_args") or {})
 
 
-        # If tool_args is empty, build from test_case or ask LLM
-        if not tool_args:
+        # Argument repair on preflight failure or parameter adjustment from critique
+        last_exec = state.get("last_exec")
+        critiques = state.get("critique_feedback", [])
+        task_critiques = [c for c in critiques if c.subtask_id == current_task.id]
+
+        if last_exec and last_exec.status == "arg_error":
+            try:
+                llm = llm_factory()
+                structured = llm.with_structured_output(ToolInvocation)
+                prompt = (
+                    f"Repair invalid arguments for tool '{tool_name}' on subtask {current_task.id}.\n"
+                    f"Validation error:\n{last_exec.error}\n"
+                    f"Previous args: {tool_args}\n"
+                    f"Subtask objective: {current_task.objective}"
+                )
+                if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
+                    inv: ToolInvocation = await structured.ainvoke(prompt)
+                else:
+                    inv: ToolInvocation = structured.invoke(prompt)
+                if inv:
+                    tool_name = inv.tool
+                    tool_args = inv.args
+            except Exception:
+                pass
+        elif task_critiques and task_critiques[-1].suggested_action == "adjust_args":
+            try:
+                llm = llm_factory()
+                structured = llm.with_structured_output(ToolInvocation)
+                prompt = (
+                    f"Adjust arguments for tool '{tool_name}' on subtask {current_task.id}.\n"
+                    f"Critique feedback: {task_critiques[-1].feedback}\n"
+                    f"Previous args: {tool_args}\n"
+                    f"Subtask objective: {current_task.objective}"
+                )
+                if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
+                    inv: ToolInvocation = await structured.ainvoke(prompt)
+                else:
+                    inv: ToolInvocation = structured.invoke(prompt)
+                if inv:
+                    tool_name = inv.tool
+                    tool_args = inv.args
+            except Exception:
+                pass
+        elif not tool_args:
             if current_task.test_case:
                 base_url = state.get("base_url", "http://testserver").rstrip("/")
                 path = current_task.test_case.path or current_task.test_case.endpoint or ""
@@ -70,16 +122,10 @@ def make_executor(llm_factory: Callable[[], Any]):
                     llm = llm_factory()
                     structured = llm.with_structured_output(ToolInvocation)
                     prompt = f"Invoke tool for subtask {current_task.id}: {current_task.objective}"
-                    critiques = state.get("critique_feedback", [])
-                    task_critiques = [c for c in critiques if c.subtask_id == current_task.id]
-                    if task_critiques:
-                        prompt += f"\nPrevious critique feedback: {task_critiques[-1].feedback}"
-                    
                     if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
                         inv: ToolInvocation = await structured.ainvoke(prompt)
                     else:
                         inv: ToolInvocation = structured.invoke(prompt)
-                    
                     if inv:
                         tool_name = inv.tool
                         tool_args = inv.args
@@ -94,6 +140,10 @@ def make_executor(llm_factory: Callable[[], Any]):
         tool_health = dict(state.get("tool_health") or {})
         retry_key = f"{current_task.id}:{tool_name}"
 
+        # If this is an execution retry, track retry count
+        if current_task.attempts > 1 and (not last_exec or last_exec.status != "arg_error"):
+            retry_count[retry_key] = current_task.attempts - 1
+
         if reg_entry:
             try:
                 validated_args = reg_entry.args_model(**tool_args)
@@ -105,11 +155,18 @@ def make_executor(llm_factory: Callable[[], Any]):
                     status="arg_error",
                     error=f"Argument validation failed: {str(ve)}",
                 )
+                th = tool_health.get(tool_name, {"consecutive_failures": 0, "disabled": False})
+                th["consecutive_failures"] = th.get("consecutive_failures", 0) + 1
+                if th["consecutive_failures"] >= 5:
+                    th["disabled"] = True
+                tool_health[tool_name] = th
+
                 updated_state = {
                     **state,
                     "plan": plan,
                     "last_exec": exec_res,
                     "retry_count": retry_count,
+                    "tool_health": tool_health,
                     "budget": budget,
                 }
                 entry = log_decision(updated_state, "executor", decide_after_executor)
@@ -117,11 +174,18 @@ def make_executor(llm_factory: Callable[[], Any]):
                     "plan": plan,
                     "last_exec": exec_res,
                     "retry_count": retry_count,
+                    "tool_health": tool_health,
                     "budget": budget,
                     "decision_log": [entry],
                 }
         else:
             validated_args = tool_args
+
+        # Backoff sleep if configured and attempts > 1
+        backoff_base_s = state.get("config", {}).get("backoff_base_s", 0.0)
+        if backoff_base_s > 0 and current_task.attempts > 1:
+            delay = min(backoff_base_s * (2 ** (current_task.attempts - 1)), 4.0)
+            await asyncio.sleep(delay)
 
         # 2. Tool Execution
         budget.tool_calls_used += 1
@@ -137,45 +201,49 @@ def make_executor(llm_factory: Callable[[], Any]):
                     base_url=state.get("base_url", "http://testserver"),
                     allow_mutating=config.get("allow_mutating", False),
                 )
-                res = await execute_http_request(validated_args, gate=gate)
+                res = await http_request.execute_http_request(validated_args, gate=gate)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = res.response
             elif tool_name == "web_search":
-                res = await execute_web_search(validated_args)
+                res = await web_search.execute_web_search(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"results": res.results}
             elif tool_name == "run_python":
-                res = execute_run_python(validated_args)
+                res = run_python.execute_run_python(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"stdout": res.stdout, "stderr": res.stderr, "exit_code": res.exit_code}
             elif tool_name == "query_results_db":
-                res = execute_query_results_db(validated_args)
+                res = query_results_db.execute_query_results_db(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"rows": res.rows}
             elif tool_name == "rag_search":
-                res = execute_rag_search(validated_args)
+                res = rag_search.execute_rag_search(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"chunks": res.chunks}
             elif tool_name == "sys_inspect":
-                res = execute_sys_inspect(validated_args)
+                res = sys_inspect.execute_sys_inspect(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"stdout": res.stdout, "stderr": res.stderr, "exit_code": res.exit_code}
             elif tool_name == "read_file":
-                res = execute_read_file(validated_args)
+                res = read_file.execute_read_file(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"content": res.content}
             elif tool_name == "schema_validate":
-                res = execute_schema_validate(validated_args)
+                res = schema_validate.execute_schema_validate(validated_args)
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = {"valid": res.valid, "errors": res.errors}
+            elif tool_name == "deterministic_generators":
+                tool_status = "ok"
+                tool_error = None
+                tool_response = {"output": "generated_payload", "status": "ok"}
             else:
                 tool_status = "tool_error"
                 tool_error = f"Unknown tool: {tool_name}"

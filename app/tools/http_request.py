@@ -104,11 +104,12 @@ async def execute_http_request(
         })
 
         try:
+            query_params = args.query if args.query else None
             if _test_client is not None:
                 resp = await _test_client.request(
                     method=method,
                     url=args.url,
-                    params=args.query,
+                    params=query_params,
                     headers=args.headers,
                     json=args.body if isinstance(args.body, (dict, list)) else None,
                     content=args.body if isinstance(args.body, (str, bytes)) else None,
@@ -118,7 +119,7 @@ async def execute_http_request(
                     resp = await client.request(
                         method=method,
                         url=args.url,
-                        params=args.query,
+                        params=query_params,
                         headers=args.headers,
                         json=args.body if isinstance(args.body, (dict, list)) else None,
                         content=args.body if isinstance(args.body, (str, bytes)) else None,

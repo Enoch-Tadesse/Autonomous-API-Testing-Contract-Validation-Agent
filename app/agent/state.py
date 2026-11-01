@@ -154,10 +154,10 @@ class ValidationResult(BaseModel):
     critique: Critique
 
 class Budget(BaseModel):
-    max_steps: int
-    max_tool_calls: int
-    max_replans: int
-    max_wall_clock_s: int
+    max_steps: int = 50
+    max_tool_calls: int = 50
+    max_replans: int = 5
+    max_wall_clock_s: Union[int, float] = 60
     max_retries_per_tool: int = 2
     max_attempts_per_task: int = 4
     steps_used: int = 0

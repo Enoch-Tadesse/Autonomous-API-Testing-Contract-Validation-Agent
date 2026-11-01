@@ -147,6 +147,12 @@ def decide_after_validator(state: AgentState) -> RouteDecision:
                 reason=f"Critique suggested {critique.suggested_action}; retry {retry_count + 1} of {max_retries}",
                 next_node="executor",
             )
+        elif bool(FALLBACKS.get(tool, [])):
+            return RouteDecision(
+                decision="switch_tool_fallback",
+                reason=f"Tool {tool} retries exhausted ({retry_count}/{max_retries}); switching to fallback tool",
+                next_node="meta_tool_handler",
+            )
 
     # Rule 3: switch_tool
     if critique and critique.suggested_action == "switch_tool":
@@ -208,9 +214,11 @@ def decide_after_meta(state: AgentState) -> RouteDecision:
     if meta_result and isinstance(meta_result, dict):
         target_node = meta_result.get("next_node")
         if target_node in ("planner", "executor", "validator", "synthesizer"):
+            decision = meta_result.get("decision", "meta_routed")
+            reason = meta_result.get("reason", f"Meta tool directed transition to {target_node}")
             return RouteDecision(
-                decision="meta_routed",
-                reason=f"Meta tool directed transition to {target_node}",
+                decision=decision,
+                reason=reason,
                 next_node=target_node,
             )
 

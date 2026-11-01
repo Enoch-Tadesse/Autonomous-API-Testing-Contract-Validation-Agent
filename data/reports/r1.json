@@ -1,0 +1,305 @@
+{
+  "run_id": "r1",
+  "base_url": "http://testserver",
+  "status": "complete",
+  "stop_reason": null,
+  "budget": {
+    "max_steps": 20,
+    "max_tool_calls": 20,
+    "max_replans": 2,
+    "max_wall_clock_s": 30,
+    "max_retries_per_tool": 2,
+    "max_attempts_per_task": 4,
+    "steps_used": 10,
+    "tool_calls_used": 2,
+    "replans_used": 0,
+    "started_at": 0.0
+  },
+  "findings": [],
+  "claims": [
+    {
+      "claim_id": "cl_fdd5c7",
+      "text": "Verified nearby",
+      "evidence_ids": [
+        "ev_97efdf"
+      ],
+      "kind": "observation"
+    },
+    {
+      "claim_id": "cl_997488",
+      "text": "Verified restaurant",
+      "evidence_ids": [
+        "ev_f5da2a"
+      ],
+      "kind": "observation"
+    }
+  ],
+  "evidence_index": {
+    "ev_97efdf": {
+      "evidence_id": "ev_97efdf",
+      "id": "ev_97efdf",
+      "call_id": "c_b7daed",
+      "subtask_id": "task_nearby",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41
+        },
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "1569",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "rest_000",
+              "name": "Restaurant A",
+              "lat": 37.7749,
+              "lng": -122.4194,
+              "distance": 500.0,
+              "rating": 3.5,
+              "address": "100 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_001",
+              "name": "Restaurant B",
+              "lat": 37.779900000000005,
+              "lng": -122.4144,
+              "distance": 1000.0,
+              "rating": 3.6,
+              "address": "200 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_002",
+              "name": "Restaurant C",
+              "lat": 37.7849,
+              "lng": -122.40939999999999,
+              "distance": 1500.0,
+              "rating": 3.7,
+              "address": "300 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_003",
+              "name": "Restaurant D",
+              "lat": 37.7899,
+              "lng": -122.4044,
+              "distance": 2000.0,
+              "rating": 3.8,
+              "address": "400 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_004",
+              "name": "Restaurant E",
+              "lat": 37.794900000000005,
+              "lng": -122.3994,
+              "distance": 2500.0,
+              "rating": 3.9,
+              "address": "500 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_005",
+              "name": "Restaurant F",
+              "lat": 37.7999,
+              "lng": -122.39439999999999,
+              "distance": 3000.0,
+              "rating": 4.0,
+              "address": "600 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_006",
+              "name": "Restaurant G",
+              "lat": 37.8049,
+              "lng": -122.3894,
+              "distance": 3500.0,
+              "rating": 4.1,
+              "address": "700 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_007",
+              "name": "Restaurant H",
+              "lat": 37.8099,
+              "lng": -122.3844,
+              "distance": 4000.0,
+              "rating": 4.2,
+              "address": "800 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_008",
+              "name": "Restaurant I",
+              "lat": 37.8149,
+              "lng": -122.37939999999999,
+              "distance": 4500.0,
+              "rating": 4.3,
+              "address": "900 Market St, San Francisco, CA"
+            },
+            {
+              "id": "rest_009",
+              "name": "Restaurant J",
+              "lat": 37.819900000000004,
+              "lng": -122.3744,
+              "distance": 5000.0,
+              "rating": 4.4,
+              "address": "1000 Market St, San Francisco, CA"
+            }
+          ],
+          "page": 1,
+          "page_size": 10,
+          "total": 20
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": true,
+          "detail": "Actual status 200 in expected [200]"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    },
+    "ev_f5da2a": {
+      "evidence_id": "ev_f5da2a",
+      "id": "ev_f5da2a",
+      "call_id": "c_9f5b63",
+      "subtask_id": "task_restaurant",
+      "request": {
+        "method": "GET",
+        "url": "http://testserver/v1/restaurants/rest_000",
+        "query": {},
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-length": "144",
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "rest_000",
+          "name": "Restaurant A",
+          "lat": 37.7749,
+          "lng": -122.4194,
+          "distance": 500.0,
+          "rating": 3.5,
+          "address": "100 Market St, San Francisco, CA"
+        }
+      },
+      "checks": [
+        {
+          "name": "timeout_or_transport",
+          "passed": true,
+          "detail": "No transport error or timeout"
+        },
+        {
+          "name": "status_code",
+          "passed": true,
+          "detail": "Actual status 200 in expected [200]"
+        },
+        {
+          "name": "non_empty",
+          "passed": true,
+          "detail": "Body is non-empty"
+        },
+        {
+          "name": "json_parse",
+          "passed": true,
+          "detail": "Body is valid parsed JSON"
+        }
+      ],
+      "source_doc": null,
+      "tool": "http_request",
+      "status": "ok"
+    }
+  },
+  "tasks": {
+    "task_nearby": {
+      "id": "task_nearby",
+      "endpoint": "/v1/restaurants/nearby",
+      "category": "schema",
+      "objective": "nearby",
+      "description": "nearby",
+      "priority": 0,
+      "status": "completed",
+      "outcome": "pass",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/nearby",
+        "endpoint": "/v1/restaurants/nearby",
+        "query": {
+          "lat": 37.77,
+          "lng": -122.41
+        },
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            200
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": null,
+      "hypothesis_id": null,
+      "attempts": 1
+    },
+    "task_restaurant": {
+      "id": "task_restaurant",
+      "endpoint": "/v1/restaurants/rest_000",
+      "category": "schema",
+      "objective": "restaurant",
+      "description": "restaurant",
+      "priority": 0,
+      "status": "completed",
+      "outcome": "pass",
+      "test_case": {
+        "method": "GET",
+        "path": "/v1/restaurants/rest_000",
+        "endpoint": "/v1/restaurants/rest_000",
+        "query": {},
+        "headers": {},
+        "body": null,
+        "mutated_field": null,
+        "expectation": {
+          "status_codes": [
+            200
+          ],
+          "basis": "documented",
+          "source_ref": "",
+          "response_schema": null
+        }
+      },
+      "primary_tool": "http_request",
+      "parent_id": null,
+      "hypothesis_id": null,
+      "attempts": 1
+    }
+  }
+}

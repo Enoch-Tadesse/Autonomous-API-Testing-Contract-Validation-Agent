@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Type
 from pydantic import BaseModel
-from app.tools.http_request import HttpRequestArgs, execute_http_request
+from app.tools.http_request import HttpRequestArgs, execute_http_request, ToolResult
 from app.tools.web_search import WebSearchArgs, execute_web_search
 from app.tools.run_python import RunPythonArgs, execute_run_python
 from app.tools.query_results_db import QueryResultsDbArgs, execute_query_results_db
