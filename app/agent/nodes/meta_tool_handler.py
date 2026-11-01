@@ -86,14 +86,23 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
             if config.get("interactive", False):
                 answer = interrupt({"question": args.get("question", ""), "options": args.get("options", [])})
                 clarifications.append({"question": args.get("question"), "answer": answer})
-                meta_result = {"next_node": "planner"}
+                meta_result = {
+                    "next_node": "planner",
+                    "decision": "request_clarification",
+                    "reason": f"Clarification received: {answer}",
+                }
+                status = "running"
             else:
                 # Non-interactive: mark current task inconclusive
                 curr_task_id = state.get("current_task_id")
                 if curr_task_id and curr_task_id in plan:
                     plan[curr_task_id].status = "completed"
                     plan[curr_task_id].outcome = "inconclusive"
-                meta_result = {"next_node": "planner"}
+                meta_result = {
+                    "next_node": "planner",
+                    "decision": "request_clarification",
+                    "reason": "Non-interactive run: marked task inconclusive",
+                }
 
         elif pending_meta and pending_meta.name == "delegate_test":
             meta_result = {"next_node": "validator"}

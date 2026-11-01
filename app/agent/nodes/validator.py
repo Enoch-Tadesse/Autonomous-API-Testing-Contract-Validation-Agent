@@ -276,6 +276,23 @@ def make_validator(llm_factory: Callable[[], Any]):
 
         entry = log_decision(updated_state, "validator", decide_after_validator)
 
+        run_id = state.get("run_id")
+        if run_id:
+            cfg = state.get("config") or {}
+            db_path = cfg.get("db_path", "data/app.sqlite")
+            from app import db
+            try:
+                for f_id, f in findings.items():
+                    db.save_finding(
+                        run_id=run_id,
+                        finding_id=f.id,
+                        status=f.status,
+                        finding_json=f.model_dump_json(),
+                        db_path=db_path,
+                    )
+            except Exception:
+                pass
+
         return {
             "plan": plan,
             "current_task_id": current_task_id,

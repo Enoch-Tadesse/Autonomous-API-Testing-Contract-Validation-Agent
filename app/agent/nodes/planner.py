@@ -144,6 +144,12 @@ def make_planner(llm_factory: Callable[[], Any]):
                     "body": current_task.test_case.body,
                 }
 
+        config = state.get("config") or {}
+        is_interactive = config.get("interactive", False)
+        status = state.get("status", "running")
+        if pending_meta and pending_meta.name == "request_clarification" and is_interactive:
+            status = "awaiting_input"
+
         updated_state = {
             **state,
             "plan": plan,
@@ -153,9 +159,27 @@ def make_planner(llm_factory: Callable[[], Any]):
             "plan_dirty": plan_dirty,
             "budget": budget,
             "pending_meta": pending_meta,
+            "status": status,
         }
 
         entry = log_decision(updated_state, "planner", decide_after_planner)
+
+        run_id = state.get("run_id")
+        if run_id:
+            db_path = config.get("db_path", "data/app.sqlite")
+            import json, time
+            from app import db
+            try:
+                db.save_run(
+                    run_id=run_id,
+                    status=status,
+                    created_at=state.get("created_at") or time.time(),
+                    config_json=json.dumps(config),
+                    stop_reason=state.get("stop_reason"),
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
 
         return {
             "plan": plan,
@@ -165,6 +189,7 @@ def make_planner(llm_factory: Callable[[], Any]):
             "plan_dirty": plan_dirty,
             "budget": budget,
             "pending_meta": pending_meta,
+            "status": status,
             "decision_log": [entry],
         }
 

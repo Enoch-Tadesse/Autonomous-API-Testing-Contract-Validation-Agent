@@ -76,6 +76,25 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
         md_path.write_text(report_md, encoding="utf-8")
         js_path.write_text(json.dumps(report_js, indent=2), encoding="utf-8")
 
+        # Persist to database
+        if run_id:
+            cfg = state.get("config") or {}
+            db_path = cfg.get("db_path", "data/app.sqlite")
+            import time
+            from app import db
+            try:
+                db.save_report(run_id, report_md, json.dumps(report_js), db_path=db_path)
+                db.save_run(
+                    run_id=run_id,
+                    status=final_status,
+                    created_at=state.get("created_at") or time.time(),
+                    config_json=json.dumps(cfg),
+                    stop_reason=stop_reason,
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
+
         # Synthesizer decision log entry
         def _decide_synth(s):
             return RouteDecision(

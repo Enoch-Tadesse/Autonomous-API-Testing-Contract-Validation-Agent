@@ -23,4 +23,22 @@ def log_decision(
         next_node=route.next_node,
         ts=time.time(),
     )
+    run_id = state.get("run_id")
+    if run_id:
+        cfg = state.get("config") or {}
+        db_path = cfg.get("db_path", "data/app.sqlite")
+        try:
+            from app.db import save_decision
+            save_decision(
+                run_id=run_id,
+                step=step,
+                node=node,
+                decision=route.decision,
+                reason=route.reason,
+                next_node=route.next_node,
+                ts=entry.ts,
+                db_path=db_path,
+            )
+        except Exception:
+            pass
     return entry

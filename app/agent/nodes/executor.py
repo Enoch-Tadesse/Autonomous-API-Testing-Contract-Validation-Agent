@@ -297,6 +297,25 @@ def make_executor(llm_factory: Callable[[], Any]):
             error=tool_error,
         )
 
+        run_id = state.get("run_id")
+        if run_id:
+            cfg = state.get("config") or {}
+            db_path = cfg.get("db_path", "data/app.sqlite")
+            import json
+            from app import db
+            try:
+                db.save_evidence(
+                    run_id=run_id,
+                    evidence_id=ev_id,
+                    call_id=call_id,
+                    subtask_id=current_task.id,
+                    request_json=json.dumps(evidence.request, default=str),
+                    response_json=json.dumps(evidence.response, default=str),
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
+
         updated_state = {
             **state,
             "plan": plan,
