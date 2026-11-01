@@ -1,0 +1,57 @@
+from __future__ import annotations
+import re
+from typing import Any, Dict, List
+
+# Sensitive field and header names (case-insensitive comparison)
+SENSITIVE_KEYS = {
+    "authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "password",
+    "token",
+    "secret",
+    "api_key",
+    "access_token",
+    "refresh_token",
+}
+
+# Regex patterns for string redaction
+JWT_PATTERN = re.compile(r'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
+BEARER_PATTERN = re.compile(r'Bearer\s+[A-Za-z0-9-_.]+', re.IGNORECASE)
+EMAIL_PATTERN = re.compile(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+')
+PHONE_PATTERN = re.compile(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}')
+TOKEN_PATTERN = re.compile(r'(?i)\b(?:token|secret|api[_-]?key)[_-][A-Za-z0-9_-]+\b')
+
+
+def redact_string(text: str) -> str:
+    if not isinstance(text, str):
+        return text
+
+    # Apply redactions
+    text = JWT_PATTERN.sub('[REDACTED_JWT]', text)
+    text = BEARER_PATTERN.sub('Bearer [REDACTED_TOKEN]', text)
+    text = EMAIL_PATTERN.sub('[REDACTED_EMAIL]', text)
+    text = PHONE_PATTERN.sub('[REDACTED_PHONE]', text)
+    text = TOKEN_PATTERN.sub('[REDACTED_TOKEN]', text)
+    return text
+
+
+def redact_data(data: Any) -> Any:
+    if isinstance(data, dict):
+        redacted_dict: Dict[str, Any] = {}
+        for key, value in data.items():
+            key_lower = str(key).lower()
+            if key_lower in SENSITIVE_KEYS:
+                redacted_dict[key] = "[REDACTED_SECRET]"
+            else:
+                redacted_dict[key] = redact_data(value)
+        return redacted_dict
+
+    elif isinstance(data, list):
+        return [redact_data(item) for item in data]
+
+    elif isinstance(data, str):
+        return redact_string(data)
+
+    return data

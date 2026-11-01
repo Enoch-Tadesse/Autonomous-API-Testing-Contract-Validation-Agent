@@ -1,0 +1,122 @@
+from __future__ import annotations
+import uuid
+from typing import Any, Dict, List, Literal, Optional
+from app.agent.state import CheckResult, Critique, ExecResult, Finding, SubTask
+
+
+def evaluate_finding(
+    endpoint: str,
+    classification: Literal["contract_violation", "schema_mismatch", "auth_defect", "server_error", "pagination_defect", "other"],
+    expected: str,
+    actual: str,
+    basis: Literal["documented", "inferred_source", "inferred_prose"],
+    evidence_ids: List[str],
+    repro: List[str],
+    finding_id: Optional[str] = None,
+    semantic_only: bool = False,
+    infra_failure: bool = False,
+) -> Finding:
+    f_id = finding_id or f"f_{uuid.uuid4().hex[:6]}"
+
+    # Severity determination
+    if classification in ("server_error", "auth_defect"):
+        severity: Literal["low", "medium", "high"] = "high"
+    elif classification in ("contract_violation", "schema_mismatch", "pagination_defect"):
+        severity = "medium"
+    else:
+        severity = "low"
+
+    # Status rules according to testing_guide.md section 3.6:
+    # - Documented oracle failure reproduced twice becomes confirmed.
+    # - Same failure seen once becomes suspected.
+    # - Inferred expectation never exceeds suspected, even when reproduced twice.
+    # - Semantic-only verdict never produces confirmed.
+    # - Infra failure becomes inconclusive.
+    if infra_failure:
+        status: Literal["confirmed", "suspected", "inconclusive"] = "inconclusive"
+    elif semantic_only:
+        status = "suspected"
+    elif basis in ("inferred_source", "inferred_prose"):
+        status = "suspected"
+    elif basis == "documented":
+        if len(evidence_ids) >= 2:
+            status = "confirmed"
+        elif len(evidence_ids) == 1:
+            status = "suspected"
+        else:
+            status = "inconclusive"
+    else:
+        status = "suspected"
+
+    return Finding(
+        id=f_id,
+        classification=classification,
+        status=status,
+        severity=severity,
+        endpoint=endpoint,
+        expected=expected,
+        actual=actual,
+        expectation_basis=basis,
+        evidence_ids=evidence_ids,
+        repro=repro,
+    )
+
+
+def classify_result(
+    subtask: SubTask,
+    checks: List[CheckResult],
+    last_exec: Optional[ExecResult] = None,
+    feedback_context: str = "",
+) -> Critique:
+    failed_checks = [c for c in checks if not c.passed]
+
+    # If all checks pass
+    if not failed_checks and (not last_exec or last_exec.status == "ok"):
+        return Critique(
+            subtask_id=subtask.id,
+            issue_type="ok",
+            feedback="All checks passed.",
+            suggested_action="accept",
+        )
+
+    # 1. Check for infrastructure failures (timeouts, transport, 502, 503)
+    has_timeout = any(c.name == "timeout_or_transport" for c in failed_checks)
+    if (last_exec and last_exec.status in ("timeout", "tool_error")) or has_timeout:
+        return Critique(
+            subtask_id=subtask.id,
+            issue_type="infra_failure",
+            feedback=f"Infrastructure or transport failure: {failed_checks[0].detail if failed_checks else last_exec.error}",
+            suggested_action="retry_same",
+        )
+
+    # 2. Check for construction errors (arg_error or malformed request syntax unrelated to mutation)
+    if last_exec and last_exec.status == "arg_error":
+        return Critique(
+            subtask_id=subtask.id,
+            issue_type="test_construction_error",
+            feedback=f"Argument or construction error: {last_exec.error}",
+            suggested_action="adjust_args",
+        )
+
+    # 3. Check for API defects: status_code or schema or range failures
+    status_fail = next((c for c in failed_checks if c.name == "status_code"), None)
+    schema_fail = next((c for c in failed_checks if c.name == "schema"), None)
+    range_fail = next((c for c in failed_checks if c.name == "range"), None)
+
+    if status_fail or schema_fail or range_fail:
+        fail_detail = (status_fail or schema_fail or range_fail).detail  # type: ignore
+        return Critique(
+            subtask_id=subtask.id,
+            issue_type="api_defect",
+            feedback=f"Contract or oracle violation detected: {fail_detail}",
+            suggested_action="retry_same",  # confirm defect on next rerun
+        )
+
+    # 4. Fallback for other failures
+    first_fail = failed_checks[0] if failed_checks else None
+    return Critique(
+        subtask_id=subtask.id,
+        issue_type="api_defect" if first_fail else "ok",
+        feedback=first_fail.detail if first_fail else feedback_context,
+        suggested_action="adjust_args" if first_fail else "accept",
+    )
