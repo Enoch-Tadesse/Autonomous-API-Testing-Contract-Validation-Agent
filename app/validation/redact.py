@@ -2,7 +2,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-# Sensitive field and header names (case-insensitive comparison)
+# Sensitive field and header names (case-insensitive substring/equality comparison)
 SENSITIVE_KEYS = {
     "authorization",
     "cookie",
@@ -14,6 +14,7 @@ SENSITIVE_KEYS = {
     "api_key",
     "access_token",
     "refresh_token",
+    "auth_token",
 }
 
 # Regex patterns for string redaction
@@ -21,7 +22,7 @@ JWT_PATTERN = re.compile(r'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
 BEARER_PATTERN = re.compile(r'Bearer\s+[A-Za-z0-9-_.]+', re.IGNORECASE)
 EMAIL_PATTERN = re.compile(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+')
 PHONE_PATTERN = re.compile(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}')
-TOKEN_PATTERN = re.compile(r'(?i)\b(?:token|secret|api[_-]?key)[_-][A-Za-z0-9_-]+\b')
+TOKEN_PATTERN = re.compile(r'(?i)\b(?:token|tok|secret|api[_-]?key)[_-][A-Za-z0-9_-]+\b')
 
 
 def redact_string(text: str) -> str:
@@ -42,7 +43,7 @@ def redact_data(data: Any) -> Any:
         redacted_dict: Dict[str, Any] = {}
         for key, value in data.items():
             key_lower = str(key).lower()
-            if key_lower in SENSITIVE_KEYS:
+            if key_lower in SENSITIVE_KEYS or any(s in key_lower for s in ("token", "secret", "password", "auth", "cookie", "api_key", "x-api")):
                 redacted_dict[key] = "[REDACTED_SECRET]"
             else:
                 redacted_dict[key] = redact_data(value)
