@@ -49,7 +49,6 @@ def make_executor(llm_factory: Callable[[], Any]):
         budget: Budget = state.get("budget")
         if not budget:
             budget = Budget(max_steps=50, max_tool_calls=50, max_replans=5, max_wall_clock_s=60)
-        budget.steps_used += 1
 
         if not current_task:
             updated_state = {**state, "budget": budget}
@@ -71,11 +70,14 @@ def make_executor(llm_factory: Callable[[], Any]):
             try:
                 llm = llm_factory()
                 structured = llm.with_structured_output(ToolInvocation)
-                prompt = (
-                    f"Repair invalid arguments for tool '{tool_name}' on subtask {current_task.id}.\n"
-                    f"Validation error:\n{last_exec.error}\n"
-                    f"Previous args: {tool_args}\n"
-                    f"Subtask objective: {current_task.objective}"
+                from app.agent.prompts import ARG_REPAIR_PROMPT
+                prompt = ARG_REPAIR_PROMPT.format(
+                    tool_name=tool_name,
+                    task_id=current_task.id,
+                    objective=current_task.objective,
+                    error=last_exec.error or "Unknown error",
+                    feedback=critiques[-1].feedback if critiques else "Fix invalid arguments",
+                    current_args=str(tool_args),
                 )
                 if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
                     inv: ToolInvocation = await structured.ainvoke(prompt)
@@ -90,11 +92,13 @@ def make_executor(llm_factory: Callable[[], Any]):
             try:
                 llm = llm_factory()
                 structured = llm.with_structured_output(ToolInvocation)
-                prompt = (
-                    f"Adjust arguments for tool '{tool_name}' on subtask {current_task.id}.\n"
-                    f"Critique feedback: {task_critiques[-1].feedback}\n"
-                    f"Previous args: {tool_args}\n"
-                    f"Subtask objective: {current_task.objective}"
+                from app.agent.prompts import RETRY_PROMPT
+                prompt = RETRY_PROMPT.format(
+                    task_id=current_task.id,
+                    objective=current_task.objective,
+                    tool_name=tool_name,
+                    error_detail=last_exec.error if last_exec else "Validation failed",
+                    critique_feedback=task_critiques[-1].feedback,
                 )
                 if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
                     inv: ToolInvocation = await structured.ainvoke(prompt)
@@ -334,6 +338,7 @@ def make_executor(llm_factory: Callable[[], Any]):
             "tool_calls": [record],
             "tool_evidence": {ev_id: evidence},
             "tool_health": tool_health,
+            "retry_count": retry_count,
             "budget": budget,
             "decision_log": [entry],
         }

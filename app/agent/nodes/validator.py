@@ -29,6 +29,7 @@ from app.validation.checks import (
     check_schema,
     check_range,
     check_latency,
+    check_pagination,
 )
 from app.validation.semantic import evaluate_semantic_check, SemanticVerdict
 
@@ -43,7 +44,6 @@ def make_validator(llm_factory: Callable[[], Any]):
         budget: Budget = state.get("budget")
         if not budget:
             budget = Budget(max_steps=50, max_tool_calls=50, max_replans=5, max_wall_clock_s=60)
-        budget.steps_used += 1
 
         last_exec = state.get("last_exec")
         evidence_dict: Dict[str, Evidence] = dict(state.get("tool_evidence") or {})
@@ -74,14 +74,37 @@ def make_validator(llm_factory: Callable[[], Any]):
             # json parse
             checks.append(check_json_parse(body))
             # schema
-            if exp and exp.response_schema:
+            if exp and exp.response_schema and (not status_codes or status_code in status_codes):
                 checks.append(check_schema(body, exp.response_schema))
             # range
             if current_task.test_case and current_task.test_case.query:
                 param_name = current_task.test_case.mutated_field or "radius"
                 val = current_task.test_case.query.get(param_name)
-                if val is not None:
-                    checks.append(check_range(val, 1, 50000, status_code))
+                if val is not None and isinstance(val, (int, float)) and not isinstance(val, bool):
+                    if param_name == "radius":
+                        checks.append(check_range(val, 1, 50000, status_code))
+                    elif param_name == "lat":
+                        checks.append(check_range(val, -90, 90, status_code))
+                    elif param_name == "lng":
+                        checks.append(check_range(val, -180, 180, status_code))
+                    elif param_name == "page_size":
+                        checks.append(check_range(val, 1, 100, status_code))
+                    elif param_name == "page":
+                        checks.append(check_range(val, 1, None, status_code))
+
+            # pagination duplicates check
+            if current_task.category == "pagination":
+                prior_items = []
+                for ev_k, ev in evidence_dict.items():
+                    if ev_k != current_ev.evidence_id and ev.subtask_id and ev.subtask_id in plan:
+                        prev_task = plan[ev.subtask_id]
+                        if prev_task.category == "pagination" and prev_task.id != current_task.id:
+                            if ev.response and isinstance(ev.response.get("body"), dict):
+                                b_items = ev.response["body"].get("items")
+                                if isinstance(b_items, list):
+                                    prior_items.extend(b_items)
+                if prior_items and isinstance(body, dict) and isinstance(body.get("items"), list):
+                    checks.append(check_pagination(body["items"], prior_items))
 
             # Store checks in evidence
             current_ev.checks = checks
@@ -141,18 +164,66 @@ def make_validator(llm_factory: Callable[[], Any]):
         if critique.issue_type == "api_defect" and current_task and current_ev:
             exp = current_task.test_case.expectation if current_task.test_case else None
             basis = exp.basis if exp else "documented"
-            f_key = f"finding_{current_task.endpoint}"
-            repro = [f"curl -X {current_task.test_case.method} '{current_ev.request.get('url')}'"] if current_task.test_case else []
+            raw_status = current_ev.response.get("status") if current_ev.response else 0
+            try:
+                status_val = int(raw_status)
+            except (ValueError, TypeError):
+                status_val = 0
 
+            # Determine classification
+            schema_fail = any(c.name == "schema" and not c.passed for c in checks)
+            pag_fail = any(c.name == "pagination" and not c.passed for c in checks)
+
+            if status_val >= 500:
+                classification = "server_error"
+                expected_str = f"Status in {exp.status_codes if exp else [400]}"
+                actual_str = f"Status {status_val}"
+            elif current_task.category == "auth" or (exp and 401 in exp.status_codes and status_val == 200):
+                classification = "auth_defect"
+                expected_str = f"Status in {exp.status_codes if exp else [401]}"
+                actual_str = f"Status {status_val}"
+            elif pag_fail or current_task.category == "pagination":
+                classification = "pagination_defect"
+                expected_str = "Unique items across pages with no duplicates"
+                actual_str = "Duplicate items detected across pagination pages"
+            elif schema_fail:
+                classification = "schema_mismatch"
+                expected_str = "Response conforming to contract JSON schema"
+                first_schema_err = next(c.detail for c in checks if c.name == "schema" and not c.passed)
+                actual_str = first_schema_err
+            else:
+                classification = "contract_violation"
+                expected_str = f"Status in {exp.status_codes if exp else [400]}"
+                actual_str = f"Status {status_val}"
+
+            f_key = f"finding_{current_task.endpoint}_{classification}"
+
+            # Evidence IDs
             ev_ids = [current_ev.evidence_id]
+            if classification == "pagination_defect":
+                for prev_id, prev_ev in evidence_dict.items():
+                    if prev_id != current_ev.evidence_id and prev_ev.subtask_id and prev_ev.subtask_id in plan:
+                        if plan[prev_ev.subtask_id].category == "pagination":
+                            if prev_id not in ev_ids:
+                                ev_ids.insert(0, prev_id)
+                            break
+
             if f_key in findings:
                 ev_ids = list(set(findings[f_key].evidence_ids + ev_ids))
 
+            repro = [f"curl -X {current_task.test_case.method} '{current_ev.request.get('url')}'"] if current_task.test_case else []
+            if classification == "pagination_defect" and len(ev_ids) >= 2:
+                for eid in ev_ids:
+                    if eid in evidence_dict and eid != current_ev.evidence_id:
+                        p_url = evidence_dict[eid].request.get("url")
+                        if p_url:
+                            repro.insert(0, f"curl -X GET '{p_url}'")
+
             finding = evaluate_finding(
                 endpoint=current_task.endpoint,
-                classification="contract_violation",
-                expected=f"Status in {exp.status_codes if exp else [400]}",
-                actual=f"Status {current_ev.response.get('status')}",
+                classification=classification,
+                expected=expected_str,
+                actual=actual_str,
                 basis=basis,
                 evidence_ids=ev_ids,
                 repro=repro,
@@ -160,16 +231,17 @@ def make_validator(llm_factory: Callable[[], Any]):
             )
             findings[f_key] = finding
 
-            # Open hypothesis for boundary follow-up
-            hyp_key = f"hyp_{current_task.id}"
-            if hyp_key not in hypotheses:
-                hypotheses[hyp_key] = Hypothesis(
-                    id=hyp_key,
-                    statement=f"Endpoint {current_task.endpoint} fails validation on boundary mutations",
-                    status="open",
-                    evidence_ids=[current_ev.evidence_id],
-                )
-                plan_dirty = True
+            # Open hypothesis for boundary follow-up only on boundary mutations
+            if current_task.category == "boundary":
+                hyp_key = f"hyp_{current_task.id}"
+                if hyp_key not in hypotheses:
+                    hypotheses[hyp_key] = Hypothesis(
+                        id=hyp_key,
+                        statement=f"Endpoint {current_task.endpoint} fails validation on boundary mutations",
+                        status="open",
+                        evidence_ids=[current_ev.evidence_id],
+                    )
+                    plan_dirty = True
 
         # Check if current task was a follow-up for a hypothesis
         parent_hyp_id = current_task.parent_id if current_task else None
@@ -196,17 +268,20 @@ def make_validator(llm_factory: Callable[[], Any]):
         if critique.issue_type == "ok":
             if current_task:
                 current_task.status = "completed"
-                current_task.outcome = "pass"
-                # Add observation claim
-                if current_ev and not claims_to_add:
-                    claims_to_add.append(
-                        Claim(
-                            claim_id=f"cl_{uuid.uuid4().hex[:6]}",
-                            text=f"Verified {current_task.objective}",
-                            evidence_ids=[current_ev.evidence_id],
-                            kind="observation",
+                if last_exec and last_exec.status == "blocked":
+                    current_task.outcome = "inconclusive"
+                else:
+                    current_task.outcome = "pass"
+                    # Add observation claim
+                    if current_ev and not claims_to_add:
+                        claims_to_add.append(
+                            Claim(
+                                claim_id=f"cl_{uuid.uuid4().hex[:6]}",
+                                text=f"Verified {current_task.objective}",
+                                evidence_ids=[current_ev.evidence_id],
+                                kind="observation",
+                            )
                         )
-                    )
         elif (retries_used >= max_retries or attempts >= max_attempts) and not has_fallback:
             if current_task:
                 current_task.status = "completed"

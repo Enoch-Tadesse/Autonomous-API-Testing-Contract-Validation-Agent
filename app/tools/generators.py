@@ -184,10 +184,18 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         basis="documented" if exp_200 else "inferred_prose",
         source_ref=exp_200.source_ref if exp_200 else f"openapi#/paths/{endpoint.path}/{endpoint.method}/normal",
     )
+    normal_headers = {}
+    if endpoint.security:
+        normal_headers = {"Authorization": "Bearer test_token"}
+    normal_path = endpoint.path
+    if "{id}" in normal_path:
+        normal_path = normal_path.replace("{id}", "rest_000")
+
     normal_tc = TestCase(
         method=endpoint.method,
-        path=endpoint.path,
+        path=normal_path,
         query=_build_baseline_query(endpoint),
+        headers=normal_headers,
         expectation=normal_exp,
     )
     subtasks.append(SubTask(

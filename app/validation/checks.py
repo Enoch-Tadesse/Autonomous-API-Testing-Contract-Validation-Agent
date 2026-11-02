@@ -138,3 +138,18 @@ def check_timeout_or_transport(error: Optional[Any]) -> CheckResult:
         detail=f"status timeout: Transport or timeout error occurred: {str(error)}",
     )
 
+
+def check_pagination(current_items: List[Any], prior_items: List[Any]) -> CheckResult:
+    if not current_items or not prior_items:
+        return CheckResult(name="pagination", passed=True, detail="Pagination verified (no items to compare)")
+    prior_keys = {item.get("id") if isinstance(item, dict) and "id" in item else str(item) for item in prior_items}
+    duplicates = [item for item in current_items if (item.get("id") if isinstance(item, dict) and "id" in item else str(item)) in prior_keys]
+    if duplicates:
+        return CheckResult(
+            name="pagination",
+            passed=False,
+            detail=f"Duplicate items detected across pagination pages: {len(duplicates)} duplicate(s) found",
+        )
+    return CheckResult(name="pagination", passed=True, detail="No duplicate items across pages")
+
+

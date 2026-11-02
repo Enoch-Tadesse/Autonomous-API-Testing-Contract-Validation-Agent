@@ -81,6 +81,15 @@ def classify_result(
             suggested_action="accept",
         )
 
+    # Check for safety gate blocked executions
+    if last_exec and last_exec.status == "blocked":
+        return Critique(
+            subtask_id=subtask.id,
+            issue_type="ok",
+            feedback=f"Execution blocked by safety policy: {last_exec.error}",
+            suggested_action="accept",
+        )
+
     # 1. Check for infrastructure failures (timeouts, transport, 502, 503)
     has_timeout = any(c.name == "timeout_or_transport" for c in failed_checks)
     if (last_exec and last_exec.status in ("timeout", "tool_error")) or has_timeout:
@@ -104,6 +113,7 @@ def classify_result(
     status_fail = next((c for c in failed_checks if c.name == "status_code"), None)
     schema_fail = next((c for c in failed_checks if c.name == "schema"), None)
     range_fail = next((c for c in failed_checks if c.name == "range"), None)
+    pag_fail = next((c for c in failed_checks if c.name == "pagination"), None)
 
     if status_fail and subtask.test_case and subtask.test_case.expectation:
         exp_codes = subtask.test_case.expectation.status_codes
@@ -116,8 +126,8 @@ def classify_result(
                     suggested_action="adjust_args",
                 )
 
-    if status_fail or schema_fail or range_fail:
-        fail_detail = (status_fail or schema_fail or range_fail).detail  # type: ignore
+    if status_fail or schema_fail or range_fail or pag_fail:
+        fail_detail = (status_fail or schema_fail or range_fail or pag_fail).detail  # type: ignore
         return Critique(
             subtask_id=subtask.id,
             issue_type="api_defect",
@@ -135,24 +145,27 @@ def classify_result(
     )
 
 
+from pydantic import BaseModel, Field
+
+
 class PlannerOutput(BaseModel):
-    tasks_order: List[str]
-    rationale: str
-    meta_actions: List[Any] = []
+    tasks_order: List[str] = Field(description="List of subtask IDs in prioritized execution order, placing baseline and high-risk boundary cases first")
+    rationale: str = Field(description="Explanation of the prioritization strategy")
+    meta_actions: List[Any] = Field(default_factory=list, description="Optional meta-actions (e.g. clarifications, test delegations)")
 
 
 class ToolInvocation(BaseModel):
-    tool: str
-    args: Dict[str, Any]
-    rationale: str
+    tool: str = Field(description="Name of the tool to execute, typically 'http_request'")
+    args: Dict[str, Any] = Field(description="Dictionary of arguments matching the target tool's schema")
+    rationale: str = Field(description="Brief technical rationale for this tool call and argument selection")
 
 
 class RecommendationItem(BaseModel):
-    title: str
-    description: str
+    title: str = Field(description="Short title of the recommendation")
+    description: str = Field(description="Detailed engineering recommendation to remediate the defect or contract mismatch")
 
 
 class ReportNarrative(BaseModel):
-    summary: str
-    recommendations: List[RecommendationItem] = []
+    summary: str = Field(description="Executive technical summary of testing outcomes, defect findings, and contract compliance")
+    recommendations: List[RecommendationItem] = Field(default_factory=list, description="Actionable recommendations for engineering")
 

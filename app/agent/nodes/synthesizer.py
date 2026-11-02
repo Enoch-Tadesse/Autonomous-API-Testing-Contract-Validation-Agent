@@ -31,10 +31,20 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
         try:
             llm = llm_factory()
             structured = llm.with_structured_output(ReportNarrative)
-            prompt = (
-                f"Summarize API validation run {state.get('run_id')} on {state.get('base_url')}.\n"
-                f"Tested endpoints: {len(state.get('plan', {}))} subtasks.\n"
-                f"Findings: {len(state.get('findings', {}))} findings."
+            from app.agent.prompts import SYNTHESIZER_PROMPT
+            findings = dict(state.get("findings") or {})
+            confirmed_cnt = sum(1 for f in findings.values() if f.status == "confirmed")
+            suspected_cnt = sum(1 for f in findings.values() if f.status == "suspected")
+            findings_text = "\n".join(f"- [{f.status}] {f.classification} on {f.endpoint}: expected {f.expected}, got {f.actual}" for f in list(findings.values())[:10])
+            evidence_text = f"Collected {len(evidence_dict)} evidence records across {len(tool_calls)} tool calls."
+            prompt = SYNTHESIZER_PROMPT.format(
+                run_id=state.get("run_id", "run_synth"),
+                findings_count=len(findings),
+                confirmed_count=confirmed_cnt,
+                suspected_count=suspected_cnt,
+                claims_count=len(claims),
+                findings_text=findings_text or "No findings detected.",
+                evidence_text=evidence_text,
             )
             if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
                 narrative = await structured.ainvoke(prompt)
@@ -74,7 +84,7 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
         js_path = reports_dir / f"{run_id}.json"
 
         md_path.write_text(report_md, encoding="utf-8")
-        js_path.write_text(json.dumps(report_js, indent=2), encoding="utf-8")
+        js_path.write_text(json.dumps(report_js, indent=2, default=str), encoding="utf-8")
 
         # Persist to database
         if run_id:

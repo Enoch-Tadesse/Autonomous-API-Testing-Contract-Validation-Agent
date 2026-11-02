@@ -18,9 +18,6 @@ def make_planner(llm_factory: Callable[[], Any]):
         if not budget:
             budget = Budget(max_steps=50, max_tool_calls=50, max_replans=5, max_wall_clock_s=60)
         
-        # Increment step count
-        budget.steps_used += 1
-
         pending_meta = state.get("pending_meta")
         plan_dirty = state.get("plan_dirty", False)
 
@@ -35,9 +32,12 @@ def make_planner(llm_factory: Callable[[], Any]):
             try:
                 llm = llm_factory()
                 structured = llm.with_structured_output(PlannerOutput)
-                prompt = (
-                    f"Prioritize testing plan for {len(plan)} tasks on API {state.get('base_url')}.\n"
-                    f"Task IDs: {list(plan.keys())}"
+                from app.agent.prompts import PLANNER_PRIORITIZATION_PROMPT
+                summaries = "\n".join(f"- {tid} [{t.category}]: {t.objective}" for tid, t in plan.items())
+                prompt = PLANNER_PRIORITIZATION_PROMPT.format(
+                    base_url=state.get("base_url", "http://localhost"),
+                    task_count=len(plan),
+                    task_summaries=summaries,
                 )
                 if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
                     planner_out: PlannerOutput = await structured.ainvoke(prompt)
@@ -132,7 +132,7 @@ def make_planner(llm_factory: Callable[[], Any]):
                         current_task = None
                         current_task_id = None
                         selected_tool = None
-            if current_task.test_case:
+            if current_task and current_task.test_case:
                 base_url = state.get("base_url", "http://testserver").rstrip("/")
                 path = current_task.test_case.path or current_task.test_case.endpoint or ""
                 url = f"{base_url}{path}" if path.startswith("/") else f"{base_url}/{path}"

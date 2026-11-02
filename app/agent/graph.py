@@ -18,9 +18,8 @@ from app.agent.routers import (
 
 
 def default_llm_factory():
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key)
+    from app.agent.llm import get_llm
+    return get_llm()
 
 
 def edge(decider):

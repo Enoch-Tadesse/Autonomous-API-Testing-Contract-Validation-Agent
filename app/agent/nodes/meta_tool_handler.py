@@ -16,7 +16,6 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
         budget: Budget = state.get("budget")
         if not budget:
             budget = Budget(max_steps=50, max_tool_calls=50, max_replans=5, max_wall_clock_s=60)
-        budget.steps_used += 1
 
         pending_meta: Optional[MetaAction] = state.get("pending_meta")
         plan: Dict[str, SubTask] = dict(state.get("plan") or {})

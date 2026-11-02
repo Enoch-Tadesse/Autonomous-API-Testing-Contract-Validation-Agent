@@ -39,7 +39,7 @@ def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
         raw_data = spec_input
 
     # Resolve $ref pointers
-    resolved_data = jsonref.replace_refs(raw_data)
+    resolved_data = jsonref.replace_refs(raw_data, proxies=False)
 
     endpoints: List[Endpoint] = []
     paths: Dict[str, Any] = resolved_data.get("paths", {})
