@@ -16,6 +16,9 @@ data/reports/run_*.json
 data/reports/run_*.md
 data/reports/test_*.json
 data/reports/test_*.md
+data/reports/eval_*.json
+data/reports/eval_*.md
+eval/debug_*/
 !data/reports/run_happy_01.*
 !data/reports/run_rec_test.*
 !data/reports/run_trace_shape.*
