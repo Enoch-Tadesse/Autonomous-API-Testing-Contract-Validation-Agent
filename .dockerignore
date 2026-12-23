@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!app
+!target_api
+**/__pycache__

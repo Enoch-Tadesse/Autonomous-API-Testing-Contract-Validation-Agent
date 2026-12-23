@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Benchmark with the mock model
+        run: python -m eval.run_eval --mock --runs 1 --out eval-output
+      - name: Show benchmark report
+        if: always()
+        run: cat eval-output/report.md >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t api-testing-agent .
+      - name: Check that the server starts
+        run: |
+          docker run -d --name agent -p 8000:8000 api-testing-agent
+          curl --fail --silent --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/health \
+            || { docker logs agent; exit 1; }
