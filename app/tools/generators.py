@@ -23,53 +23,81 @@ def _get_normal_value(schema: Dict[str, Any]) -> Any:
 
 def _build_baseline_query(endpoint: Endpoint) -> Dict[str, Any]:
     query: Dict[str, Any] = {}
+
     for p in endpoint.parameters:
-        if p.get("in") == "query":
-            schema = p.get("schema", {})
-            name = p["name"]
-            # Set baseline for parameters
-            if name == "lat":
-                query["lat"] = 37.7749
-            elif name == "lng":
-                query["lng"] = -122.4194
-            elif name == "radius":
-                query["radius"] = 5000
-            elif name == "page":
-                query["page"] = 1
-            elif name == "page_size":
-                query["page_size"] = 10
-            else:
-                query[name] = _get_normal_value(schema)
+        if p.get("in") != "query":
+            continue
+
+        schema = p.get("schema", {})
+        name = p["name"]
+
+        if name == "lat":
+            query[name] = 37.7749
+        elif name == "lng":
+            query[name] = -122.4194
+        elif name == "radius":
+            query[name] = 5000
+        elif name == "page":
+            query[name] = 1
+        elif name == "page_size":
+            query[name] = 10
+        else:
+            query[name] = _get_normal_value(schema)
+
     return query
 
 
-def generate_parameter_test_cases(endpoint: Endpoint, param: Dict[str, Any]) -> List[TestCase]:
+def generate_parameter_test_cases(
+    endpoint: Endpoint,
+    param: Dict[str, Any],
+) -> List[TestCase]:
     cases: List[TestCase] = []
+
     param_name = param["name"]
+    location = param.get("in", "query")
     is_required = param.get("required", False)
     schema = param.get("schema", {})
     p_type = schema.get("type", "string")
     min_val = schema.get("minimum")
     max_val = schema.get("maximum")
 
-    # Documented 400 expectation
+    # Currently support query and path parameters.
+    if location not in ("query", "path"):
+        return cases
+
+    # Determine whether rejection status codes are documented.
     exp_400 = endpoint.expectations.get(400)
+    exp_422 = endpoint.expectations.get(422)
+
+    documented_errors = []
+
     if exp_400:
+        documented_errors.append(400)
+
+    if exp_422:
+        documented_errors.append(422)
+
+    if documented_errors:
         bad_exp = Expectation(
-            status_codes=[400],
+            status_codes=documented_errors,
             basis="documented",
-            source_ref=exp_400.source_ref,
-            response_schema=exp_400.response_schema,
+            source_ref=";".join(
+                exp.source_ref
+                for exp in (exp_400, exp_422)
+                if exp
+            ),
         )
+        assert_bad_status = True
     else:
         bad_exp = Expectation(
             status_codes=[400],
             basis="inferred_prose",
-            source_ref=f"openapi#/paths/{endpoint.path}/{endpoint.method}/parameters/{param_name}/rejection",
         )
+        assert_bad_status = False
 
-    # Documented 200 expectation
+    # Expected successful response.
     exp_200 = endpoint.expectations.get(200)
+
     if exp_200:
         good_exp = Expectation(
             status_codes=[200],
@@ -84,112 +112,159 @@ def generate_parameter_test_cases(endpoint: Endpoint, param: Dict[str, Any]) -> 
             source_ref=f"openapi#/paths/{endpoint.path}/{endpoint.method}/success",
         )
 
-    # 1. Missing required (ONLY if required)
-    if is_required:
-        q = _build_baseline_query(endpoint)
-        q.pop(param_name, None)
-        cases.append(TestCase(
+    # Build a test case by mutating the correct parameter location.
+    def make_case(
+        value: Any,
+        expectation: Expectation,
+        assert_status: bool,
+        remove: bool = False,
+    ) -> TestCase:
+
+        path = _build_baseline_path(endpoint)
+        query = _build_baseline_query(endpoint)
+
+        if location == "path":
+            if not remove:
+                path = path.replace(
+                    f"{{{param_name}}}",
+                    str(value),
+                )
+        else:
+            if remove:
+                query.pop(param_name, None)
+            else:
+                query[param_name] = value
+
+        return TestCase(
             method=endpoint.method,
-            path=endpoint.path,
-            query=q,
+            path=path,
+            query=query,
             mutated_field=param_name,
-            expectation=bad_exp,
-        ))
+            expectation=expectation,
+            assert_status=assert_status,
+            mutated_value=value,
+        )
 
-    # 2. Null value
-    q_null = _build_baseline_query(endpoint)
-    q_null[param_name] = None
-    cases.append(TestCase(
-        method=endpoint.method,
-        path=endpoint.path,
-        query=q_null,
-        mutated_field=param_name,
-        expectation=bad_exp,
-    ))
+    # 1. Missing required parameter.
+    # Path parameters cannot meaningfully be omitted from a URL.
+    if is_required and location == "query":
+        cases.append(
+            make_case(
+                value=None,
+                expectation=bad_exp,
+                assert_status=assert_bad_status,
+                remove=True,
+            )
+        )
 
-    # 3. Wrong type
-    q_wrong = _build_baseline_query(endpoint)
-    if p_type in ("integer", "number"):
-        q_wrong[param_name] = "invalid_string_val"
-    else:
-        q_wrong[param_name] = 12345
-    cases.append(TestCase(
-        method=endpoint.method,
-        path=endpoint.path,
-        query=q_wrong,
-        mutated_field=param_name,
-        expectation=bad_exp,
-    ))
+    # 2. Null value.
+    # Null is meaningful for query parameters, not URL path segments.
+    if location == "query":
+        cases.append(
+            make_case(
+                value=None,
+                expectation=bad_exp,
+                assert_status=assert_bad_status,
+            )
+        )
 
-    # 4. Boundary values (min-1, min, max, max+1)
+    # 3. Wrong type.
+    # URL path parameters are strings after URL encoding.
+    # Only numeric path parameters can be meaningfully tested this way.
+    if location == "query" or p_type in ("integer", "number"):
+        wrong_value = (
+            "invalid_string_val"
+            if p_type in ("integer", "number")
+            else 12345
+        )
+
+        cases.append(
+            make_case(
+                value=wrong_value,
+                expectation=bad_exp,
+                assert_status=assert_bad_status,
+            )
+        )
+
+    # 4. Boundary values.
     if min_val is not None:
         delta = 1 if p_type == "integer" else 1.0
-        # below minimum (min - delta) -> expected rejection (400)
-        q_below = _build_baseline_query(endpoint)
-        q_below[param_name] = min_val - delta
-        cases.append(TestCase(
-            method=endpoint.method,
-            path=endpoint.path,
-            query=q_below,
-            mutated_field=param_name,
-            expectation=bad_exp,
-        ))
 
-        # at minimum (min) -> expected 200
-        q_at_min = _build_baseline_query(endpoint)
-        q_at_min[param_name] = min_val
-        cases.append(TestCase(
-            method=endpoint.method,
-            path=endpoint.path,
-            query=q_at_min,
-            mutated_field=param_name,
-            expectation=good_exp,
-        ))
+        # Below minimum.
+        cases.append(
+            make_case(
+                value=min_val - delta,
+                expectation=bad_exp,
+                assert_status=assert_bad_status,
+            )
+        )
+
+        # At minimum.
+        cases.append(
+            make_case(
+                value=min_val,
+                expectation=good_exp,
+                assert_status=True,
+            )
+        )
 
     if max_val is not None:
         delta = 1 if p_type == "integer" else 1.0
-        # at maximum (max) -> expected 200
-        q_at_max = _build_baseline_query(endpoint)
-        q_at_max[param_name] = max_val
-        cases.append(TestCase(
-            method=endpoint.method,
-            path=endpoint.path,
-            query=q_at_max,
-            mutated_field=param_name,
-            expectation=good_exp,
-        ))
 
-        # above maximum (max + delta) -> expected rejection (400)
-        q_above = _build_baseline_query(endpoint)
-        q_above[param_name] = max_val + delta
-        cases.append(TestCase(
-            method=endpoint.method,
-            path=endpoint.path,
-            query=q_above,
-            mutated_field=param_name,
-            expectation=bad_exp,
-        ))
+        # At maximum.
+        cases.append(
+            make_case(
+                value=max_val,
+                expectation=good_exp,
+                assert_status=True,
+            )
+        )
+
+        # Above maximum.
+        cases.append(
+            make_case(
+                value=max_val + delta,
+                expectation=bad_exp,
+                assert_status=assert_bad_status,
+            )
+        )
 
     return cases
 
+def _build_baseline_path(endpoint: Endpoint) -> str:
+    path = endpoint.path
+
+    for param in endpoint.parameters:
+        if param.get("in") != "path":
+            continue
+
+        name = param["name"]
+
+        # Preserve the existing seeded restaurant ID.
+        if name == "id":
+            value = "rest_000"
+        else:
+            value = _get_normal_value(param.get("schema", {}))
+
+        path = path.replace(f"{{{name}}}", str(value))
+
+    return path
 
 def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
     subtasks: List[SubTask] = []
     task_idx = 1
 
     # 1. Normal case
-    exp_200 = endpoint.expectations.get(200)
-    normal_exp = exp_200 or Expectation(
+    exp_success = endpoint.expectations.get(200) or endpoint.expectations.get(201) or endpoint.expectations.get(204)
+    normal_exp = exp_success or Expectation(
         status_codes=[200],
-        basis="documented" if exp_200 else "inferred_prose",
-        source_ref=exp_200.source_ref if exp_200 else f"openapi#/paths/{endpoint.path}/{endpoint.method}/normal",
+        basis="documented" if exp_success else "inferred_prose",
+        source_ref=exp_success.source_ref if exp_success else f"openapi#/paths/{endpoint.path}/{endpoint.method}/normal",
     )
     normal_headers = {}
     if endpoint.security:
         normal_headers = {"Authorization": "Bearer test_token"}
-    normal_path = endpoint.path
-    if "{id}" in normal_path:
-        normal_path = normal_path.replace("{id}", "rest_000")
+    normal_path = _build_baseline_path(endpoint)
 
     normal_tc = TestCase(
         method=endpoint.method,
@@ -222,24 +297,37 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
     # 3. Parameter mutations (boundary and negative)
     for param in endpoint.parameters:
         cases = generate_parameter_test_cases(endpoint, param)
+        schema = param.get("schema", {})
+        min_val = schema.get("minimum")
+        max_val = schema.get("maximum")
+
         for tc in cases:
-            # Determine category: boundary if mutated to min/max/min-1/max+1, else negative
-            is_boundary = tc.expectation.status_codes == [200] or (
-                param.get("schema", {}).get("minimum") is not None
-                and tc.query.get(param["name"]) in (
-                    param["schema"]["minimum"] - 1,
-                    param["schema"]["minimum"],
-                    param.get("schema", {}).get("maximum"),
-                    (param.get("schema", {}).get("maximum") or 0) + 1,
-                )
-            )
+            value = tc.mutated_value
+
+            boundary_values = set()
+            if min_val is not None:
+                delta = 1 if schema.get("type") == "integer" else 1.0
+                boundary_values.update({
+                    min_val - delta,
+                    min_val,
+                })
+
+            if max_val is not None:
+                delta = 1 if schema.get("type") == "integer" else 1.0
+                boundary_values.update({
+                    max_val,
+                    max_val + delta,
+                })
+
+            is_boundary = value in boundary_values
+
             cat: Category = "boundary" if is_boundary else "negative"
 
             subtasks.append(SubTask(
                 id=f"t_{task_idx:03d}",
                 endpoint=f"{endpoint.method} {endpoint.path}",
                 category=cat,
-                objective=f"Test {param['name']} mutation ({tc.query.get(param['name'])})",
+                objective=f"Test {param['name']} mutation ({value})",
                 priority=3,
                 test_case=tc,
             ))
@@ -276,7 +364,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
             method=endpoint.method,
             path=endpoint.path,
             query=_build_baseline_query(endpoint),
-            headers={"Authorization": "Bearer invalid_secret_token"},
+            headers={"Authorization": "invalid_token"},
             expectation=auth_exp,
         )
         subtasks.append(SubTask(
@@ -292,10 +380,10 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
     # 5. Pagination walk if pagination parameters exist
     param_names = {p["name"] for p in endpoint.parameters}
     if "page" in param_names and "page_size" in param_names:
-        page_exp = exp_200 or Expectation(
+        page_exp = exp_success or Expectation(
             status_codes=[200],
-            basis="documented" if exp_200 else "inferred_prose",
-            source_ref=exp_200.source_ref if exp_200 else f"openapi#/paths/{endpoint.path}/{endpoint.method}/pagination",
+            basis="documented" if exp_success else "inferred_prose",
+            source_ref=exp_success.source_ref if exp_success else f"openapi#/paths/{endpoint.path}/{endpoint.method}/pagination",
         )
         tc_p1 = TestCase(
             method=endpoint.method,

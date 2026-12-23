@@ -67,7 +67,7 @@ def make_validator(llm_factory: Callable[[], Any]):
             if "exit_code" in resp:
                 checks.append(check_exit_code(resp["exit_code"]))
             # status code
-            if status_code:
+            if status_code and (current_task.test_case is None or current_task.test_case.assert_status):
                 checks.append(check_status_code(status_code, status_codes))
             # non empty
             checks.append(check_non_empty(body))
@@ -92,19 +92,59 @@ def make_validator(llm_factory: Callable[[], Any]):
                     elif param_name == "page":
                         checks.append(check_range(val, 1, None, status_code))
 
-            # pagination duplicates check
+            # Pagination duplicate check: compare only matching pagination sequences
             if current_task.category == "pagination":
-                prior_items = []
-                for ev_k, ev in evidence_dict.items():
-                    if ev_k != current_ev.evidence_id and ev.subtask_id and ev.subtask_id in plan:
+                current_request = current_ev.request or {}
+                current_query = dict(current_request.get("query") or {})
+                current_page = current_query.get("page")
+
+                if isinstance(current_page, int) and not isinstance(current_page, bool):
+                    current_base_query = {
+                        k: v for k, v in current_query.items() if k != "page"
+                    }
+                    prior_items = []
+
+                    for ev_k, ev in evidence_dict.items():
+                        if ev_k == current_ev.evidence_id:
+                            continue
+
+                        if not ev.subtask_id or ev.subtask_id not in plan:
+                            continue
+
                         prev_task = plan[ev.subtask_id]
-                        if prev_task.category == "pagination" and prev_task.id != current_task.id:
-                            if ev.response and isinstance(ev.response.get("body"), dict):
-                                b_items = ev.response["body"].get("items")
-                                if isinstance(b_items, list):
-                                    prior_items.extend(b_items)
-                if prior_items and isinstance(body, dict) and isinstance(body.get("items"), list):
-                    checks.append(check_pagination(body["items"], prior_items))
+                        if prev_task.category != "pagination":
+                            continue
+
+                        prev_request = ev.request or {}
+                        prev_query = dict(prev_request.get("query") or {})
+                        prev_page = prev_query.get("page")
+
+                        if not isinstance(prev_page, int) or isinstance(prev_page, bool):
+                            continue
+
+                        prev_base_query = {
+                            k: v for k, v in prev_query.items() if k != "page"
+                        }
+
+                        same_sequence = (
+                            prev_task.endpoint == current_task.endpoint
+                            and prev_request.get("method") == current_request.get("method")
+                            and prev_request.get("url") == current_request.get("url")
+                            and prev_base_query == current_base_query
+                        )
+
+                        if same_sequence and prev_page < current_page:
+                            body = (ev.response or {}).get("body")
+                            if isinstance(body, dict):
+                                items = body.get("items")
+                                if isinstance(items, list):
+                                    prior_items.extend(items)
+
+                    current_body = (current_ev.response or {}).get("body")
+                    if prior_items and isinstance(current_body, dict):
+                        current_items = current_body.get("items")
+                        if isinstance(current_items, list):
+                            checks.append(check_pagination(current_items, prior_items))
 
             # Store checks in evidence
             current_ev.checks = checks
@@ -157,6 +197,7 @@ def make_validator(llm_factory: Callable[[], Any]):
             )
 
         # 4. Handle Findings & Hypotheses
+        clean_endpoint = current_task.endpoint.split()[-1] if current_task and current_task.endpoint else "unknown"
         findings = dict(state.get("findings") or {})
         hypotheses = dict(state.get("hypotheses") or {})
         plan_dirty = state.get("plan_dirty", False)
@@ -178,11 +219,11 @@ def make_validator(llm_factory: Callable[[], Any]):
                 classification = "server_error"
                 expected_str = f"Status in {exp.status_codes if exp else [400]}"
                 actual_str = f"Status {status_val}"
-            elif current_task.category == "auth" or (exp and 401 in exp.status_codes and status_val == 200):
+            elif (exp and 401 in exp.status_codes and status_val == 200) or (status_val == 401 and exp and 401 not in exp.status_codes):
                 classification = "auth_defect"
                 expected_str = f"Status in {exp.status_codes if exp else [401]}"
                 actual_str = f"Status {status_val}"
-            elif pag_fail or current_task.category == "pagination":
+            elif pag_fail:
                 classification = "pagination_defect"
                 expected_str = "Unique items across pages with no duplicates"
                 actual_str = "Duplicate items detected across pagination pages"
@@ -196,7 +237,7 @@ def make_validator(llm_factory: Callable[[], Any]):
                 expected_str = f"Status in {exp.status_codes if exp else [400]}"
                 actual_str = f"Status {status_val}"
 
-            f_key = f"finding_{current_task.endpoint}_{classification}"
+            f_key = f"finding_{clean_endpoint}_{classification}"
 
             # Evidence IDs
             ev_ids = [current_ev.evidence_id]
@@ -220,7 +261,7 @@ def make_validator(llm_factory: Callable[[], Any]):
                             repro.insert(0, f"curl -X GET '{p_url}'")
 
             finding = evaluate_finding(
-                endpoint=current_task.endpoint,
+                endpoint=clean_endpoint,
                 classification=classification,
                 expected=expected_str,
                 actual=actual_str,
@@ -247,13 +288,20 @@ def make_validator(llm_factory: Callable[[], Any]):
         parent_hyp_id = current_task.parent_id if current_task else None
         if parent_hyp_id and parent_hyp_id in hypotheses:
             hyp = hypotheses[parent_hyp_id]
-            if hyp.status == "open":
-                if critique.issue_type == "ok":
+            if critique.issue_type == "api_defect":
+                hyp.status = "confirmed"
+                if f_key in findings:
+                    findings[f_key].status = "confirmed"
+            elif critique.issue_type == "ok" and hyp.status != "confirmed":
+                # Check if all follow-up tasks for this hypothesis have completed successfully
+                all_followups = [plan[fid] for fid in hyp.follow_up_task_ids if fid in plan]
+                if all_followups and all(
+                    (t.id == current_task.id) or (t.status in ("completed", "failed") and t.outcome == "pass")
+                    for t in all_followups
+                ):
                     hyp.status = "refuted"
                     # Remove tentative findings for this endpoint that are not confirmed
-                    findings = {k: f for k, f in findings.items() if not (k.endswith(current_task.endpoint) and f.status != "confirmed")}
-                elif critique.issue_type == "api_defect":
-                    hyp.status = "confirmed"
+                    findings = {k: f for k, f in findings.items() if not (k.endswith(clean_endpoint) and f.status != "confirmed")}
 
         # 5. Task status update
         max_retries = budget.max_retries_per_tool if budget else 2

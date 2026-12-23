@@ -10,7 +10,7 @@
     "max_wall_clock_s": 30,
     "max_retries_per_tool": 2,
     "max_attempts_per_task": 4,
-    "steps_used": 10,
+    "steps_used": 5,
     "tool_calls_used": 2,
     "replans_used": 0,
     "started_at": 0.0
@@ -18,27 +18,27 @@
   "findings": [],
   "claims": [
     {
-      "claim_id": "cl_cad0fc",
+      "claim_id": "cl_6676f8",
       "text": "Verified Verify nearby returns 200",
       "evidence_ids": [
-        "ev_932729"
+        "ev_6f26c4"
       ],
       "kind": "observation"
     },
     {
-      "claim_id": "cl_678988",
+      "claim_id": "cl_2c0e80",
       "text": "Nearby check returned 200",
       "evidence_ids": [
-        "ev_adca0e"
+        "ev_6dcaa3"
       ],
       "kind": "observation"
     }
   ],
   "evidence_index": {
-    "ev_932729": {
-      "evidence_id": "ev_932729",
-      "id": "ev_932729",
-      "call_id": "c_37e49d",
+    "ev_6f26c4": {
+      "evidence_id": "ev_6f26c4",
+      "id": "ev_6f26c4",
+      "call_id": "c_4295bc",
       "subtask_id": "task_nearby",
       "request": {
         "method": "GET",
@@ -180,10 +180,10 @@
       "tool": "http_request",
       "status": "ok"
     },
-    "ev_adca0e": {
-      "evidence_id": "ev_adca0e",
-      "id": "ev_adca0e",
-      "call_id": "c_ead2b6",
+    "ev_6dcaa3": {
+      "evidence_id": "ev_6dcaa3",
+      "id": "ev_6dcaa3",
+      "call_id": "c_549ef6",
       "subtask_id": "task_restaurant",
       "request": {
         "method": "GET",

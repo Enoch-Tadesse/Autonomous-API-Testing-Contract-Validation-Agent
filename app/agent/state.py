@@ -25,6 +25,8 @@ class TestCase(BaseModel):
     body: Optional[Any] = None
     mutated_field: Optional[str] = None  # which input was made invalid or boundary
     expectation: Expectation
+    assert_status: bool = True
+    mutated_value: Optional[Any] = None
 
     def model_post_init(self, __context: Any) -> None:
         if not self.path and self.endpoint:

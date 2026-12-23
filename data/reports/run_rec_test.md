@@ -16,7 +16,7 @@
 | Base URL | `http://testserver` |
 | Status | `partial` |
 | Total Sub-Tasks | 2 |
-| Steps Used | 2 |
+| Steps Used | 1 |
 | Tool Calls Used | 0 |
 | Replans Used | 0 |
 | Confirmed Defects | 0 |
@@ -39,7 +39,7 @@ No tests inconclusive.
 | `/pending` | boundary | in_progress | unknown |
 
 ## Execution Statistics
-- **Steps Used:** 2 / 1
+- **Steps Used:** 1 / 1
 - **Tool Calls:** 0 / 10
 - **Replans:** 0 / 5
 

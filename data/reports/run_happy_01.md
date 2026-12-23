@@ -9,7 +9,7 @@
 | Base URL | `http://testserver` |
 | Status | `complete` |
 | Total Sub-Tasks | 2 |
-| Steps Used | 10 |
+| Steps Used | 5 |
 | Tool Calls Used | 2 |
 | Replans Used | 0 |
 | Confirmed Defects | 0 |
@@ -32,7 +32,7 @@ No tests inconclusive.
 | `/v1/restaurants/rest_000` | schema | completed | pass |
 
 ## Execution Statistics
-- **Steps Used:** 10 / 20
+- **Steps Used:** 5 / 20
 - **Tool Calls:** 2 / 20
 - **Replans:** 0 / 2
 
@@ -42,5 +42,5 @@ No tests inconclusive.
 ## Evidence Index
 | Evidence ID | Call ID / Source | Tool | Status |
 |---|---|---|---|
-| `ev_932729` | [call:c_37e49d] | http_request | ok |
-| `ev_adca0e` | [call:c_ead2b6] | http_request | ok |
+| `ev_6f26c4` | [call:c_4295bc] | http_request | ok |
+| `ev_6dcaa3` | [call:c_549ef6] | http_request | ok |
