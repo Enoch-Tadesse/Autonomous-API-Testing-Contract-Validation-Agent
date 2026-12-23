@@ -10,14 +10,10 @@ Here are the subtask IDs and their objectives:
 
 Your goal:
 1. Prioritize these tasks by risk to discover defects as early as possible within execution budgets:
-   - Schedule primary discovery endpoint /v1/restaurants/nearby first:
-     * Baseline normal request (category: normal)
-     * Schema validation (category: schema)
-     * Required parameter omission and null mutations (category: negative, e.g. missing lat, missing lng)
-     * Boundary value mutations (category: boundary, e.g. radius=0, lat=91, lat=-91)
-     * Pagination walk (category: pagination, e.g. page 1 and page 2)
-   - Then schedule authentication tests on protected endpoints (category: auth, e.g. GET /v1/favorites missing auth)
-   - Avoid prioritizing mutating requests (POST, DELETE) or secondary endpoints early when budget is constrained.
+   - Start with one normal request per endpoint, so later failures can be told apart from an unreachable service.
+   - Then schema validation, missing or null required parameters, and boundary values.
+   - Then authentication checks on protected endpoints and pagination walks (page 1 before page 2).
+   - Leave mutating requests (POST, PUT, PATCH, DELETE) until last.
 2. Return a list of task IDs in `tasks_order` in this prioritized order, placing the highest value tests in the top 15-20 tasks.
 3. Provide a clear, concise rationale for your ordering.
 """

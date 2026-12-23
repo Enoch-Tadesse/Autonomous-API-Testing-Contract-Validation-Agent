@@ -31,6 +31,17 @@ from app import db
 
 router = APIRouter()
 
+FINISHED = ("complete", "partial", "failed")
+
+
+async def _load_run(request: Request, run_id: str) -> Optional[Dict[str, Any]]:
+    """Read a run. The database marks it as finished just before its last checkpoint is written, so wait for that."""
+    run_row = db.get_run(run_id, db_path=_get_db_path(request))
+    task = getattr(request.app.state, "tasks", {}).get(run_id)
+    if run_row and run_row["status"] in FINISHED and task and not task.done():
+        await asyncio.wait({task}, timeout=5)
+    return run_row
+
 
 def _get_db_path(request: Request) -> str:
     return getattr(request.app.state, "db_path", "data/app.sqlite")
@@ -82,21 +93,32 @@ async def create_run(req: CreateRunRequest, request: Request):
         elif isinstance(req.postman, str):
             try:
                 postman_data = json.loads(req.postman)
-            except Exception:
-                postman_data = yaml.safe_load(req.postman)
+            except json.JSONDecodeError as ex:
+                raise HTTPException(status_code=422, detail=f"Invalid Postman collection: {ex}")
+
+    # Only files inside the workspace may be read from the server
+    source_path: Optional[str] = None
+    if req.source_path:
+        workspace = Path(os.environ.get("WORKSPACE_DIR", "workspace")).resolve()
+        resolved = (workspace / req.source_path).resolve()
+        if not resolved.is_relative_to(workspace) or not resolved.exists():
+            raise HTTPException(status_code=422, detail="source_path must exist inside the workspace directory")
+        source_path = str(resolved)
 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     db_path = _get_db_path(request)
     config = dict(req.config or {})
+    config.pop("reports_dir", None)  # clients must not choose where the server writes
     config["base_url"] = req.base_url
     config["db_path"] = db_path
+    config.setdefault("backoff_base_s", 0.5)
 
     b = Budget(
-        max_steps=config.get("max_steps", 60),
-        max_tool_calls=config.get("max_tool_calls", 80),
+        max_steps=config.get("max_steps", int(os.environ.get("DEFAULT_MAX_STEPS", 200))),
+        max_tool_calls=config.get("max_tool_calls", int(os.environ.get("DEFAULT_MAX_TOOL_CALLS", 100))),
         max_replans=config.get("max_replans", 5),
-        max_wall_clock_s=config.get("max_wall_clock_s", 600),
-        max_retries_per_tool=config.get("max_retries_per_tool", 2),
+        max_wall_clock_s=config.get("max_wall_clock_s", int(os.environ.get("DEFAULT_MAX_WALL_CLOCK_S", 600))),
+        max_retries_per_tool=config.get("max_retries_per_tool", int(os.environ.get("DEFAULT_MAX_RETRIES_PER_TOOL", 2))),
         max_attempts_per_task=config.get("max_attempts_per_task", 4),
         started_at=time.time(),
     )
@@ -106,7 +128,10 @@ async def create_run(req: CreateRunRequest, request: Request):
         "base_url": req.base_url,
         "config": config,
         "spec": spec_data,
-        "source_path": req.source_path,
+        "source_path": source_path,
+        "doc_text": req.docs,
+        "postman": postman_data,
+        "conflicts": {},
         "plan": {},
         "plan_dirty": False,
         "current_task_id": None,
@@ -178,8 +203,8 @@ async def create_run(req: CreateRunRequest, request: Request):
 
 @router.get("/runs/{run_id}", response_model=RunStatusResponse)
 async def get_run_status(run_id: str, request: Request):
-    db_path = _get_db_path(request)
     graph = request.app.state.graph
+    run_row = await _load_run(request, run_id)
 
     # Check state snapshot from checkpointer
     snap = None
@@ -187,8 +212,6 @@ async def get_run_status(run_id: str, request: Request):
         snap = await graph.aget_state({"configurable": {"thread_id": run_id}})
     except Exception:
         pass
-
-    run_row = db.get_run(run_id, db_path=db_path)
 
     if not run_row and (not snap or not snap.values):
         raise HTTPException(status_code=404, detail="Run not found")
@@ -202,7 +225,7 @@ async def get_run_status(run_id: str, request: Request):
         # Check if awaiting input
         if snap.tasks and any(t.interrupts for t in snap.tasks):
             status_val = "awaiting_input"
-        elif run_row and run_row.get("status") in ("failed", "cancelled"):
+        elif run_row and run_row.get("status") in FINISHED:
             status_val = run_row["status"]
         else:
             status_val = snap.values.get("status", status_val)
@@ -229,13 +252,12 @@ async def get_run_status(run_id: str, request: Request):
 @router.get("/runs/{run_id}/state")
 async def get_run_state(run_id: str, request: Request):
     graph = request.app.state.graph
+    await _load_run(request, run_id)
     try:
         snap = await graph.aget_state({"configurable": {"thread_id": run_id}})
         if not snap or not snap.values:
             raise HTTPException(status_code=404, detail="Run state not found")
-        # Format Pydantic models in state to dicts for clean redaction & JSON serialization
-        raw_vals = dict(snap.values)
-        return redact_data(raw_vals)
+        return redact_data(dict(snap.values))
     except HTTPException:
         raise
     except Exception as ex:
@@ -263,7 +285,8 @@ async def get_run_events(run_id: str, request: Request):
 
     async def event_generator():
         seen_keys = set()
-        for _ in range(60):
+        # Follow the run until it ends, however long that takes, or until the client leaves
+        while not await request.is_disconnected():
             decisions = db.get_decisions(run_id, db_path=db_path)
             for d in decisions:
                 key = (d["step"], d["node"], d["decision"], d["ts"])
@@ -272,7 +295,7 @@ async def get_run_events(run_id: str, request: Request):
                     payload = json.dumps(redact_data(d))
                     yield f"data: {payload}\n\n"
             current_run = db.get_run(run_id, db_path=db_path)
-            if current_run and current_run["status"] in ("complete", "partial", "failed"):
+            if current_run and current_run["status"] in FINISHED:
                 # Deliver any final remaining decisions before breaking
                 decisions = db.get_decisions(run_id, db_path=db_path)
                 for d in decisions:
@@ -282,7 +305,7 @@ async def get_run_events(run_id: str, request: Request):
                         payload = json.dumps(redact_data(d))
                         yield f"data: {payload}\n\n"
                 break
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.25)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
@@ -310,6 +333,8 @@ async def upload_document(run_id: str, request: Request, file: UploadFile = File
             filename=filename,
             chunks_ingested=len(chunks),
         )
+    except ValueError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
@@ -319,6 +344,7 @@ async def upload_document(run_id: str, request: Request, file: UploadFile = File
 async def resume_run(run_id: str, req: ResumeRequest, request: Request):
     graph = request.app.state.graph
     db_path = _get_db_path(request)
+    await _load_run(request, run_id)
 
     snap = None
     try:
@@ -333,7 +359,9 @@ async def resume_run(run_id: str, req: ResumeRequest, request: Request):
     if not is_paused:
         raise HTTPException(status_code=409, detail="Run is not paused awaiting input")
 
-    cfg = {"configurable": {"thread_id": run_id}}
+    budget = snap.values.get("budget") or Budget()
+    cfg = {"configurable": {"thread_id": run_id}, "recursion_limit": budget.max_steps * 3 + 20}
+    config_json = json.dumps(redact_data(snap.values.get("config") or {}))
     cmd = Command(resume=req.answer)
 
     async def _resume_task():
@@ -345,7 +373,7 @@ async def resume_run(run_id: str, req: ResumeRequest, request: Request):
                 run_id=run_id,
                 status="failed",
                 created_at=time.time(),
-                config_json="{}",
+                config_json=config_json,
                 stop_reason=str(ex),
                 db_path=db_path,
             )
@@ -363,6 +391,8 @@ async def get_run_report(run_id: str, request: Request, format: str = Query("md"
     db_path = _get_db_path(request)
     graph = request.app.state.graph
 
+    run_row = await _load_run(request, run_id)
+
     # Check status: if running or awaiting_input return 409
     snap = None
     try:
@@ -370,11 +400,12 @@ async def get_run_report(run_id: str, request: Request, format: str = Query("md"
     except Exception:
         pass
 
-    run_row = db.get_run(run_id, db_path=db_path)
     if not run_row and not snap:
         raise HTTPException(status_code=404, detail="Run not found")
 
     status_val = snap.values.get("status") if (snap and snap.values) else (run_row.get("status") if run_row else None)
+    if run_row and run_row["status"] in FINISHED:
+        status_val = run_row["status"]  # the last snapshot can lag behind, or never catch up if cancelled
     if status_val in ("running", "awaiting_input"):
         raise HTTPException(status_code=409, detail="Report not ready while run is in progress")
 
@@ -385,8 +416,8 @@ async def get_run_report(run_id: str, request: Request, format: str = Query("md"
         return Response(content=rep["markdown"], media_type="text/markdown")
 
     # Check file fallback in data/reports
-    md_file = Path("data/reports") / f"{run_id}.md"
-    js_file = Path("data/reports") / f"{run_id}.json"
+    md_file = Path(os.environ.get("REPORTS_DIR", "data/reports")) / f"{run_id}.md"
+    js_file = Path(os.environ.get("REPORTS_DIR", "data/reports")) / f"{run_id}.json"
     if md_file.exists():
         if format == "json" and js_file.exists():
             return json.loads(js_file.read_text(encoding="utf-8"))
@@ -405,6 +436,9 @@ async def cancel_run(run_id: str, request: Request):
     if not t and not run_row:
         raise HTTPException(status_code=404, detail="Run not found")
 
+    if run_row and run_row["status"] in FINISHED:
+        raise HTTPException(status_code=409, detail="Run has already finished")
+
     if t and not t.done():
         t.cancel()
 
@@ -412,7 +446,7 @@ async def cancel_run(run_id: str, request: Request):
         run_id=run_id,
         status="failed",
         created_at=time.time(),
-        config_json="{}",
+        config_json=run_row["config_json"] if run_row else "{}",
         stop_reason="cancelled",
         db_path=db_path,
     )

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import inspect
+import logging
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
@@ -16,6 +16,7 @@ from app.agent.state import (
     ValidationResult,
 )
 from app.agent.budget import budgeted
+from app.agent.invocation import build_tool_args, curl_command
 from app.agent.decisions import log_decision
 from app.agent.routers import decide_after_validator
 from app.report.builder import classify_result, evaluate_finding
@@ -30,8 +31,14 @@ from app.validation.checks import (
     check_range,
     check_latency,
     check_pagination,
+    check_service_available,
 )
 from app.validation.semantic import evaluate_semantic_check, SemanticVerdict
+
+
+logger = logging.getLogger(__name__)
+
+OUTAGE_THRESHOLD = 3  # consecutive tests lost to infrastructure failures
 
 
 def make_validator(llm_factory: Callable[[], Any]):
@@ -66,31 +73,30 @@ def make_validator(llm_factory: Callable[[], Any]):
             # exit code
             if "exit_code" in resp:
                 checks.append(check_exit_code(resp["exit_code"]))
-            # status code
-            if status_code and (current_task.test_case is None or current_task.test_case.assert_status):
-                checks.append(check_status_code(status_code, status_codes))
-            # non empty
-            checks.append(check_non_empty(body))
-            # json parse
-            checks.append(check_json_parse(body))
-            # schema
-            if exp and exp.response_schema and (not status_codes or status_code in status_codes):
-                checks.append(check_schema(body, exp.response_schema))
-            # range
-            if current_task.test_case and current_task.test_case.query:
-                param_name = current_task.test_case.mutated_field or "radius"
-                val = current_task.test_case.query.get(param_name)
-                if val is not None and isinstance(val, (int, float)) and not isinstance(val, bool):
-                    if param_name == "radius":
-                        checks.append(check_range(val, 1, 50000, status_code))
-                    elif param_name == "lat":
-                        checks.append(check_range(val, -90, 90, status_code))
-                    elif param_name == "lng":
-                        checks.append(check_range(val, -180, 180, status_code))
-                    elif param_name == "page_size":
-                        checks.append(check_range(val, 1, 100, status_code))
-                    elif param_name == "page":
-                        checks.append(check_range(val, 1, None, status_code))
+            # The remaining checks describe HTTP responses only
+            is_http = "status" in resp
+            is_complete = not resp.get("truncated", False)
+            if is_http:
+                checks.append(check_service_available(status_code))
+                # status code
+                if current_task.test_case is None or current_task.test_case.assert_status:
+                    checks.append(check_status_code(status_code, status_codes))
+                elif status_code >= 500:
+                    checks.append(CheckResult(
+                        name="status_code",
+                        passed=False,
+                        detail=f"Status mismatch: expected a client error, got {status_code}",
+                    ))
+                # An empty body is only suspicious on a success that should carry one
+                body_required = 200 <= status_code < 300 and status_code not in (204, 205)
+                checks.append(check_non_empty(body, required=body_required))
+                if exp and exp.response_schema and is_complete and status_code in status_codes:
+                    checks.append(check_json_parse(body))
+                    checks.append(check_schema(body, exp.response_schema))
+                # Documented bounds of the parameter this test changed
+                case = current_task.test_case
+                if case and isinstance(case.mutated_value, (int, float)) and not isinstance(case.mutated_value, bool):
+                    checks.append(check_range(case.mutated_value, case.minimum, case.maximum, status_code))
 
             # Pagination duplicate check: compare only matching pagination sequences
             if current_task.category == "pagination":
@@ -173,8 +179,9 @@ def make_validator(llm_factory: Callable[[], Any]):
                             kind="observation",
                         )
                     )
-            except Exception:
-                # Default to True on model failure or skip
+            except Exception as exc:
+                # The deterministic checks already passed, so a model failure does not fail the task
+                logger.warning("LLM semantic check failed for %s: %s", current_task.id, exc)
                 semantic_answers = True
 
         # 3. Classify critique
@@ -195,6 +202,12 @@ def make_validator(llm_factory: Callable[[], Any]):
                 feedback="No active task",
                 suggested_action="accept",
             )
+
+        # When several tests in a row hit an outage, retrying each one only wastes the budget
+        tool_health = dict(state.get("tool_health") or {})
+        outage_streak = tool_health.get("target", {}).get("outage_streak", 0)
+        if critique.issue_type == "infra_failure" and outage_streak >= OUTAGE_THRESHOLD:
+            critique.suggested_action = "accept"
 
         # 4. Handle Findings & Hypotheses
         clean_endpoint = current_task.endpoint.split()[-1] if current_task and current_task.endpoint else "unknown"
@@ -237,7 +250,11 @@ def make_validator(llm_factory: Callable[[], Any]):
                 expected_str = f"Status in {exp.status_codes if exp else [400]}"
                 actual_str = f"Status {status_val}"
 
-            f_key = f"finding_{clean_endpoint}_{classification}"
+            # Separate parameters on one endpoint are separate defects
+            parameter = None
+            if classification == "contract_violation" and current_task.test_case:
+                parameter = current_task.test_case.mutated_field
+            f_key = f"finding_{clean_endpoint}_{classification}" + (f"_{parameter}" if parameter else "")
 
             # Evidence IDs
             ev_ids = [current_ev.evidence_id]
@@ -249,16 +266,29 @@ def make_validator(llm_factory: Callable[[], Any]):
                                 ev_ids.insert(0, prev_id)
                             break
 
+            # A defect that is already confirmed needs no confirmation rerun
+            if f_key in findings and findings[f_key].status == "confirmed":
+                critique.suggested_action = "accept"
+
             if f_key in findings:
                 ev_ids = list(set(findings[f_key].evidence_ids + ev_ids))
 
-            repro = [f"curl -X {current_task.test_case.method} '{current_ev.request.get('url')}'"] if current_task.test_case else []
+            repro = [curl_command(current_ev.request)] if current_task.test_case else []
             if classification == "pagination_defect" and len(ev_ids) >= 2:
                 for eid in ev_ids:
                     if eid in evidence_dict and eid != current_ev.evidence_id:
-                        p_url = evidence_dict[eid].request.get("url")
-                        if p_url:
-                            repro.insert(0, f"curl -X GET '{p_url}'")
+                        command = curl_command(evidence_dict[eid].request)
+                        if evidence_dict[eid].request.get("url") and command not in repro:
+                            repro.insert(0, command)
+
+            # Say which value caused the failure, not only what came back
+            case = current_task.test_case
+            if case and case.mutated_field and classification in ("contract_violation", "server_error"):
+                name = case.mutated_field
+                sent = f"{name}={case.query[name]!r}" if name in case.query else (
+                    f"{name}={case.mutated_value!r}" if case.mutated_value is not None else f"no {name}"
+                )
+                actual_str = f"{actual_str} (sent {sent})"
 
             finding = evaluate_finding(
                 endpoint=clean_endpoint,
@@ -269,11 +299,12 @@ def make_validator(llm_factory: Callable[[], Any]):
                 evidence_ids=ev_ids,
                 repro=repro,
                 finding_id=f_key,
+                parameter=parameter,
             )
             findings[f_key] = finding
 
-            # Open hypothesis for boundary follow-up only on boundary mutations
-            if current_task.category == "boundary":
+            # Open a hypothesis for boundary mutations. Follow-ups belong to an existing one.
+            if current_task.category == "boundary" and not current_task.parent_id:
                 hyp_key = f"hyp_{current_task.id}"
                 if hyp_key not in hypotheses:
                     hypotheses[hyp_key] = Hypothesis(
@@ -290,7 +321,10 @@ def make_validator(llm_factory: Callable[[], Any]):
             hyp = hypotheses[parent_hyp_id]
             if critique.issue_type == "api_defect":
                 hyp.status = "confirmed"
-                if f_key in findings:
+                if current_ev and current_ev.evidence_id not in hyp.evidence_ids:
+                    hyp.evidence_ids = hyp.evidence_ids + [current_ev.evidence_id]
+                # An inferred expectation never becomes more than a suspicion
+                if f_key in findings and findings[f_key].expectation_basis == "documented":
                     findings[f_key].status = "confirmed"
             elif critique.issue_type == "ok" and hyp.status != "confirmed":
                 # Check if all follow-up tasks for this hypothesis have completed successfully
@@ -300,8 +334,11 @@ def make_validator(llm_factory: Callable[[], Any]):
                     for t in all_followups
                 ):
                     hyp.status = "refuted"
-                    # Remove tentative findings for this endpoint that are not confirmed
-                    findings = {k: f for k, f in findings.items() if not (k.endswith(clean_endpoint) and f.status != "confirmed")}
+                    # The findings reducer merges by key, so a finding is downgraded rather than removed
+                    field = current_task.test_case.mutated_field if current_task.test_case else None
+                    for finding in findings.values():
+                        if finding.endpoint == clean_endpoint and finding.parameter == field and finding.status == "suspected":
+                            finding.status = "inconclusive"
 
         # 5. Task status update
         max_retries = budget.max_retries_per_tool if budget else 2
@@ -318,6 +355,7 @@ def make_validator(llm_factory: Callable[[], Any]):
                 current_task.status = "completed"
                 if last_exec and last_exec.status == "blocked":
                     current_task.outcome = "inconclusive"
+                    current_task.note = critique.feedback
                 else:
                     current_task.outcome = "pass"
                     # Add observation claim
@@ -330,17 +368,26 @@ def make_validator(llm_factory: Callable[[], Any]):
                                 kind="observation",
                             )
                         )
-        elif (retries_used >= max_retries or attempts >= max_attempts) and not has_fallback:
+        elif critique.suggested_action == "accept" or (
+            (retries_used >= max_retries or attempts >= max_attempts) and not has_fallback
+        ):
             if current_task:
                 current_task.status = "completed"
                 if critique.issue_type == "infra_failure" or (last_exec and last_exec.status in ("timeout", "tool_error")):
                     current_task.outcome = "inconclusive"
+                    current_task.note = critique.feedback
                 else:
                     current_task.outcome = "fail"
         elif critique.suggested_action == "replan" and budget.replans_used >= budget.max_replans:
             if current_task:
                 current_task.status = "completed"
                 current_task.outcome = "inconclusive"
+
+        if critique.issue_type != "infra_failure":
+            outage_streak = 0
+        elif current_task and current_task.status == "completed":
+            outage_streak += 1
+        tool_health["target"] = {"outage_streak": outage_streak}
 
         validated_task_id = current_task.id if current_task else "unknown"
 
@@ -353,18 +400,7 @@ def make_validator(llm_factory: Callable[[], Any]):
             if next_task:
                 current_task_id = next_task.id
                 selected_tool = next_task.primary_tool or "http_request"
-                tool_args = {}
-                if next_task.test_case:
-                    base_url = state.get("base_url", "http://testserver").rstrip("/")
-                    path = next_task.test_case.path or next_task.test_case.endpoint or ""
-                    url = f"{base_url}{path}" if path.startswith("/") else f"{base_url}/{path}"
-                    tool_args = {
-                        "method": next_task.test_case.method,
-                        "url": url,
-                        "query": next_task.test_case.query,
-                        "headers": next_task.test_case.headers,
-                        "body": next_task.test_case.body,
-                    }
+                tool_args = build_tool_args(next_task, state.get("base_url", "http://testserver"))
             else:
                 current_task_id = None
                 selected_tool = None
@@ -429,6 +465,7 @@ def make_validator(llm_factory: Callable[[], Any]):
             "findings": findings,
             "hypotheses": hypotheses,
             "plan_dirty": plan_dirty,
+            "tool_health": tool_health,
             "budget": budget,
             "decision_log": [entry],
         }

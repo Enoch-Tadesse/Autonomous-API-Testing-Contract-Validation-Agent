@@ -1,13 +1,29 @@
 from __future__ import annotations
 import inspect
+import logging
+import time
 from typing import Any, Callable, Dict, List, Optional
-from app.agent.state import AgentState, SubTask, TestCase, Expectation, Budget
+from pydantic import ValidationError
+from app.agent.state import AgentState, SubTask, Budget, MetaAction
 from app.agent.budget import budgeted
 from app.agent.decisions import log_decision
+from app.agent.invocation import build_tool_args
+from app.agent.planning import (
+    apply_document_limit,
+    conflict_finding,
+    disputed_tasks,
+    follow_up_tasks,
+    postman_tasks,
+    skip_untestable,
+)
 from app.agent.routers import decide_after_planner
 from app.report.builder import PlannerOutput
+from app.spec.conflicts import ContractConflict, find_document_conflicts, find_source_conflicts
 from app.spec.parser import parse_openapi
 from app.tools.generators import generate_subtasks
+from app.validation.redact import redact_data
+
+logger = logging.getLogger(__name__)
 
 
 def make_planner(llm_factory: Callable[[], Any]):
@@ -20,23 +36,52 @@ def make_planner(llm_factory: Callable[[], Any]):
         
         pending_meta = state.get("pending_meta")
         plan_dirty = state.get("plan_dirty", False)
+        config = state.get("config") or {}
+        is_interactive = config.get("interactive", False)
+        auth_token = config.get("auth_token")
+        base_url = state.get("base_url", "http://testserver")
+        conflicts = {cid: ContractConflict(**c) for cid, c in (state.get("conflicts") or {}).items()}
+        new_findings: Dict[str, Any] = {}
+        new_evidence: Dict[str, Any] = {}
 
         # 1. First visit or empty plan: build subtasks from spec
         if not plan and state.get("spec"):
             endpoints = parse_openapi(state["spec"])
-            generated = generate_subtasks(endpoints)
+            generated = generate_subtasks(endpoints, auth_token)
+            generated += postman_tasks(state.get("postman"), endpoints, generated, auth_token)
+            generated += list(state.get("seed_tasks") or [])
+            skip_untestable(generated, config.get("allow_mutating", False), auth_token)
             for t in generated:
                 plan[t.id] = t
+
+            # Compare the spec with the other sources of truth that were supplied
+            found = find_document_conflicts(endpoints, state.get("doc_text"))
+            found += find_source_conflicts(endpoints, state.get("source_path"))
+            for conflict in found:
+                conflicts[conflict.id] = conflict
+                needs_answer = conflict.kind == "document" and is_interactive
+                if needs_answer:
+                    continue
+                conflict.resolution = "unresolved"
+                finding, evidence = conflict_finding(conflict, base_url)
+                new_findings[finding.id] = finding
+                new_evidence[evidence.evidence_id] = evidence
+                if conflict.kind == "document":
+                    for task in disputed_tasks(plan, conflict):
+                        task.status = "completed"
+                        task.outcome = "inconclusive"
+                        task.note = f"Sources disagree on this limit: {finding.expected}; {finding.actual}"
 
             # Call LLM for prioritization and semantic cases
             try:
                 llm = llm_factory()
                 structured = llm.with_structured_output(PlannerOutput)
                 from app.agent.prompts import PLANNER_PRIORITIZATION_PROMPT
-                summaries = "\n".join(f"- {tid} [{t.category}]: {t.objective}" for tid, t in plan.items())
+                runnable = {tid: t for tid, t in plan.items() if t.status == "pending"}
+                summaries = "\n".join(f"- {tid} [{t.category}] {t.endpoint}: {t.objective}" for tid, t in runnable.items())
                 prompt = PLANNER_PRIORITIZATION_PROMPT.format(
-                    base_url=state.get("base_url", "http://localhost"),
-                    task_count=len(plan),
+                    base_url=base_url,
+                    task_count=len(runnable),
                     task_summaries=summaries,
                 )
                 if inspect.iscoroutinefunction(getattr(structured, "ainvoke", None)):
@@ -57,10 +102,13 @@ def make_planner(llm_factory: Callable[[], Any]):
                     plan = ordered_plan
 
                 if planner_out and planner_out.meta_actions:
-                    pending_meta = planner_out.meta_actions[0]
-            except Exception:
-                # LLM call fallback: keep deterministic order
-                pass
+                    action = planner_out.meta_actions[0]
+                    try:
+                        pending_meta = action if isinstance(action, MetaAction) else MetaAction.model_validate(action)
+                    except ValidationError:
+                        logger.warning("Ignoring malformed meta action from the model: %r", action)
+            except Exception as exc:
+                logger.warning("LLM prioritization failed, keeping deterministic order: %s", exc)
 
         elif plan_dirty:
             # Replan triggered by validator or meta
@@ -71,26 +119,31 @@ def make_planner(llm_factory: Callable[[], Any]):
             hypotheses = dict(state.get("hypotheses") or {})
             for hyp_id, hyp in hypotheses.items():
                 if hyp.status == "open":
-                    # Generate follow-up tasks if not already created
-                    follow_up_ids = []
-                    for val in [0, -1, 50001]:
-                        f_id = f"followup_hyp_{hyp_id}_{val}"
-                        follow_up_ids.append(f_id)
-                        if f_id not in plan:
-                            plan[f_id] = SubTask(
-                                id=f_id,
-                                endpoint="/v1/restaurants/nearby",
-                                category="boundary",
-                                objective=f"Follow-up for hypothesis {hyp_id}: radius={val}",
-                                parent_id=hyp_id,
-                                test_case=TestCase(
-                                    method="GET",
-                                    path="/v1/restaurants/nearby",
-                                    query={"lat": 37.77, "lng": -122.41, "radius": val},
-                                    expectation=Expectation(status_codes=[400], basis="documented"),
-                                ),
-                            )
-                    hyp.follow_up_task_ids = follow_up_ids
+                    if hyp.follow_up_task_ids:
+                        continue
+                    origin = plan.get(hyp_id.removeprefix("hyp_"))
+                    endpoints = parse_openapi(state["spec"]) if state.get("spec") else []
+                    follow_ups = follow_up_tasks(hyp_id, origin, endpoints)
+                    for task in follow_ups:
+                        plan.setdefault(task.id, task)
+                    hyp.follow_up_task_ids = [task.id for task in follow_ups]
+                    if not follow_ups:
+                        hyp.status = "refuted"
+
+        # Apply answers to the conflicts they were given for, then ask about the next open one
+        if is_interactive and conflicts:
+            answers = {c.get("question"): c.get("answer") for c in state.get("clarifications") or []}
+            for conflict in conflicts.values():
+                if conflict.kind == "document" and conflict.resolution == "open" and conflict.question in answers:
+                    conflict.resolve(answers[conflict.question])
+                    if conflict.resolution == "document":
+                        apply_document_limit(plan, conflict, parse_openapi(state["spec"]))
+            unanswered = next((c for c in conflicts.values() if c.resolution == "open"), None)
+            if unanswered and not pending_meta:
+                pending_meta = MetaAction(
+                    name="request_clarification",
+                    args={"question": unanswered.question, "options": unanswered.options},
+                )
 
         # 2. Select next task
         current_task_id = state.get("current_task_id")
@@ -132,23 +185,13 @@ def make_planner(llm_factory: Callable[[], Any]):
                         current_task = None
                         current_task_id = None
                         selected_tool = None
-            if current_task and current_task.test_case:
-                base_url = state.get("base_url", "http://testserver").rstrip("/")
-                path = current_task.test_case.path or current_task.test_case.endpoint or ""
-                url = f"{base_url}{path}" if path.startswith("/") else f"{base_url}/{path}"
-                tool_args = {
-                    "method": current_task.test_case.method,
-                    "url": url,
-                    "query": current_task.test_case.query,
-                    "headers": current_task.test_case.headers,
-                    "body": current_task.test_case.body,
-                }
+            if current_task:
+                tool_args = build_tool_args(current_task, base_url)
 
-        config = state.get("config") or {}
-        is_interactive = config.get("interactive", False)
         status = state.get("status", "running")
         if pending_meta and pending_meta.name == "request_clarification" and is_interactive:
             status = "awaiting_input"
+            budget.paused_at = time.time()
 
         updated_state = {
             **state,
@@ -167,14 +210,14 @@ def make_planner(llm_factory: Callable[[], Any]):
         run_id = state.get("run_id")
         if run_id:
             db_path = config.get("db_path", "data/app.sqlite")
-            import json, time
+            import json
             from app import db
             try:
                 db.save_run(
                     run_id=run_id,
                     status=status,
                     created_at=state.get("created_at") or time.time(),
-                    config_json=json.dumps(config),
+                    config_json=json.dumps(redact_data(config)),
                     stop_reason=state.get("stop_reason"),
                     db_path=db_path,
                 )
@@ -189,6 +232,9 @@ def make_planner(llm_factory: Callable[[], Any]):
             "plan_dirty": plan_dirty,
             "budget": budget,
             "pending_meta": pending_meta,
+            "conflicts": {cid: c.model_dump() for cid, c in conflicts.items()},
+            "findings": new_findings,
+            "tool_evidence": new_evidence,
             "status": status,
             "decision_log": [entry],
         }

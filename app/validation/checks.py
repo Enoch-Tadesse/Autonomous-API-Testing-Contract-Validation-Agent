@@ -27,6 +27,13 @@ def check_status_code(actual_status: int, expected_statuses: List[int]) -> Check
     )
 
 
+def check_service_available(actual_status: int) -> CheckResult:
+    """502, 503 and 504 describe the infrastructure, not the contract under test."""
+    if actual_status in (502, 503, 504):
+        return CheckResult(name="service_available", passed=False, detail=f"Service unavailable: got {actual_status}")
+    return CheckResult(name="service_available", passed=True, detail="Service responded")
+
+
 def check_content_type(actual_content_type: Optional[str], expected_content_type: str = "application/json") -> CheckResult:
     if not actual_content_type:
         return CheckResult(name="content_type", passed=False, detail="Missing Content-Type header")

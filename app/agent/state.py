@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 from pydantic import BaseModel, Field
 
 TaskStatus = Literal["pending", "in_progress", "completed", "failed"]
-TaskOutcome = Literal["unknown", "pass", "defect", "inconclusive"]
+TaskOutcome = Literal["unknown", "pass", "fail", "defect", "inconclusive"]
 Category = Literal["normal", "negative", "boundary", "auth", "schema", "pagination", "infra"]
 NodeName = Literal["planner", "executor", "validator", "meta_tool_handler", "synthesizer"]
 
@@ -27,6 +27,8 @@ class TestCase(BaseModel):
     expectation: Expectation
     assert_status: bool = True
     mutated_value: Optional[Any] = None
+    minimum: Optional[float] = None      # documented bounds of the mutated field
+    maximum: Optional[float] = None
 
     def model_post_init(self, __context: Any) -> None:
         if not self.path and self.endpoint:
@@ -46,6 +48,8 @@ class SubTask(BaseModel):
     outcome: TaskOutcome = "unknown"
     test_case: Optional[TestCase] = None
     primary_tool: str = "http_request"
+    tool_args: dict[str, Any] = Field(default_factory=dict)  # fixed arguments for non-HTTP tasks
+    note: Optional[str] = None           # why a task was skipped or left inconclusive
     parent_id: Optional[str] = None      # set on follow-up tasks from a hypothesis
     hypothesis_id: Optional[str] = None
     attempts: int = 0
@@ -118,6 +122,7 @@ class Finding(BaseModel):
     status: Literal["confirmed", "suspected", "inconclusive"]
     severity: Literal["low", "medium", "high"]
     endpoint: str
+    parameter: Optional[str] = None
     expected: str
     actual: str
     expectation_basis: Literal["documented", "inferred_source", "inferred_prose"]
@@ -166,6 +171,7 @@ class Budget(BaseModel):
     tool_calls_used: int = 0
     replans_used: int = 0
     started_at: float = 0.0
+    paused_at: Optional[float] = None    # set while waiting for a person; excluded from wall clock
 
 def merge_by_key(left: dict, right: dict) -> dict:
     return {**(left or {}), **(right or {})}
@@ -175,6 +181,11 @@ class AgentState(TypedDict, total=False):
     base_url: str
     config: dict                                         # RunConfig as dict
     spec: dict                                           # parsed endpoints and expectations
+    source_path: Optional[str]                           # source code to compare with the spec
+    doc_text: Optional[str]                              # prose requirements to compare with the spec
+    postman: Optional[dict]                              # Postman collection used for extra cases
+    seed_tasks: list[SubTask]                            # extra tasks from the harness; never from the API
+    conflicts: dict[str, Any]                            # conflict id to ContractConflict fields
     plan: Annotated[dict[str, SubTask], merge_by_key]    # sub-task plan with statuses
     plan_dirty: bool                                     # validator or meta set this to force a replan
     current_task_id: Optional[str]

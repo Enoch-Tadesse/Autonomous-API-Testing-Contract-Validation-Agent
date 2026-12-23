@@ -87,6 +87,6 @@ def test_parse_postman_from_file_and_nested(tmp_path):
     cases = parse_postman_collection(str(f_path))
     assert len(cases) == 1
     assert cases[0].method == "POST"
-    assert cases[0].path == "http://localhost:9000/v1/favorites"
+    assert cases[0].path == "/v1/favorites"
     assert cases[0].body == {"restaurant_id": "rest_001"}
 

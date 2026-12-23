@@ -1,7 +1,9 @@
 from __future__ import annotations
-import os
 from pathlib import Path
 from typing import Any, Dict, List
+
+import docx
+import pypdf
 
 
 def ingest_document_chunks(doc_path: str) -> List[Dict[str, Any]]:
@@ -16,18 +18,16 @@ def ingest_document_chunks(doc_path: str) -> List[Dict[str, Any]]:
         text = path.read_text(encoding="utf-8", errors="replace")
     elif ext == ".pdf":
         try:
-            import pypdf
             reader = pypdf.PdfReader(str(path))
-            text = "\n".join(page.extract_text() or "" for page in reader.pages)
-        except Exception:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception as exc:
+            raise ValueError(f"Could not read the PDF file: {exc}") from exc
     elif ext == ".docx":
         try:
-            import docx
             doc = docx.Document(str(path))
-            text = "\n".join(p.text for p in doc.paragraphs)
-        except Exception:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            text = "\n\n".join(p.text for p in doc.paragraphs)
+        except Exception as exc:
+            raise ValueError(f"Could not read the DOCX file: {exc}") from exc
     else:
         text = path.read_text(encoding="utf-8", errors="ignore")
 

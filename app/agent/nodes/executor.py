@@ -1,8 +1,11 @@
 from __future__ import annotations
+import asyncio
 import inspect
+import logging
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from app.agent.state import (
@@ -14,9 +17,12 @@ from app.agent.state import (
     ToolCallRecord,
 )
 from app.agent.budget import budgeted
+from app.agent.invocation import build_tool_args
 from app.agent.decisions import log_decision
 from app.agent.routers import decide_after_executor
 from app.report.builder import ToolInvocation
+from app.spec.parser import parse_openapi
+from app.tools.generators import generate_endpoint_subtasks
 from app.tools.registry import REGISTRY
 from app.validation.redact import redact_data
 from app.tools import (
@@ -37,6 +43,22 @@ from app.tools.rag_search import RagSearchArgs
 from app.tools.sys_inspect import SysInspectArgs
 from app.tools.read_file import ReadFileArgs
 from app.tools.schema_validate import SchemaValidateArgs
+
+
+logger = logging.getLogger(__name__)
+
+
+def _generated_cases(spec: Any, endpoint: str) -> List[Dict[str, Any]]:
+    """Build the endpoint's test cases without running generated code."""
+    if not spec:
+        return []
+    return [
+        task.test_case.model_dump(include={"method", "path", "query", "mutated_field"})
+        for ep in parse_openapi(spec)
+        if endpoint.split()[-1:] == [ep.path]
+        for task in generate_endpoint_subtasks(ep)
+        if task.test_case
+    ]
 
 
 def make_executor(llm_factory: Callable[[], Any]):
@@ -61,6 +83,10 @@ def make_executor(llm_factory: Callable[[], Any]):
         tool_args = dict(state.get("tool_args") or {})
 
 
+        # API responses are untrusted, so a model that has read one must not be able to move a
+        # task with a fixed test onto another tool (for example run_python).
+        has_fixed_tool = bool(current_task.test_case or current_task.tool_args)
+
         # Argument repair on preflight failure or parameter adjustment from critique
         last_exec = state.get("last_exec")
         critiques = state.get("critique_feedback", [])
@@ -83,11 +109,11 @@ def make_executor(llm_factory: Callable[[], Any]):
                     inv: ToolInvocation = await structured.ainvoke(prompt)
                 else:
                     inv: ToolInvocation = structured.invoke(prompt)
-                if inv:
+                if inv and (inv.tool == tool_name or not has_fixed_tool):
                     tool_name = inv.tool
                     tool_args = inv.args
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("LLM argument repair failed for %s: %s", current_task.id, exc)
         elif task_critiques and task_critiques[-1].suggested_action == "adjust_args":
             try:
                 llm = llm_factory()
@@ -104,24 +130,14 @@ def make_executor(llm_factory: Callable[[], Any]):
                     inv: ToolInvocation = await structured.ainvoke(prompt)
                 else:
                     inv: ToolInvocation = structured.invoke(prompt)
-                if inv:
+                if inv and (inv.tool == tool_name or not has_fixed_tool):
                     tool_name = inv.tool
                     tool_args = inv.args
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("LLM argument repair failed for %s: %s", current_task.id, exc)
         elif not tool_args:
-            if current_task.test_case:
-                base_url = state.get("base_url", "http://testserver").rstrip("/")
-                path = current_task.test_case.path or current_task.test_case.endpoint or ""
-                url = f"{base_url}{path}" if path.startswith("/") else f"{base_url}/{path}"
-                tool_args = {
-                    "method": current_task.test_case.method,
-                    "url": url,
-                    "query": current_task.test_case.query,
-                    "headers": current_task.test_case.headers,
-                    "body": current_task.test_case.body,
-                }
-            else:
+            tool_args = build_tool_args(current_task, state.get("base_url", "http://testserver"))
+            if not tool_args and tool_name != "deterministic_generators":
                 try:
                     llm = llm_factory()
                     structured = llm.with_structured_output(ToolInvocation)
@@ -133,13 +149,13 @@ def make_executor(llm_factory: Callable[[], Any]):
                     if inv:
                         tool_name = inv.tool
                         tool_args = inv.args
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("LLM tool selection failed for %s: %s", current_task.id, exc)
 
         # 1. Preflight argument validation against Registry
         reg_entry = REGISTRY.get(tool_name)
-        call_id = f"c_{uuid.uuid4().hex[:6]}"
-        ev_id = f"ev_{uuid.uuid4().hex[:6]}"
+        call_id = f"c_{uuid.uuid4().hex[:12]}"
+        ev_id = f"ev_{uuid.uuid4().hex[:12]}"
         retry_count = dict(state.get("retry_count") or {})
         tool_health = dict(state.get("tool_health") or {})
         retry_key = f"{current_task.id}:{tool_name}"
@@ -185,9 +201,10 @@ def make_executor(llm_factory: Callable[[], Any]):
         else:
             validated_args = tool_args
 
-        # Backoff sleep if configured and attempts > 1
+        # Back off only after infrastructure failures; confirmation reruns need no delay
         backoff_base_s = state.get("config", {}).get("backoff_base_s", 0.0)
-        if backoff_base_s > 0 and current_task.attempts > 1:
+        after_infra_failure = bool(task_critiques) and task_critiques[-1].issue_type == "infra_failure"
+        if backoff_base_s > 0 and current_task.attempts > 1 and after_infra_failure:
             delay = min(backoff_base_s * (2 ** (current_task.attempts - 1)), 4.0)
             await asyncio.sleep(delay)
 
@@ -204,8 +221,15 @@ def make_executor(llm_factory: Callable[[], Any]):
                 gate = HttpGateState(
                     base_url=state.get("base_url", "http://testserver"),
                     allow_mutating=config.get("allow_mutating", False),
+                    max_calls_per_endpoint=config.get("max_calls_per_endpoint", 100),
                 )
-                res = await http_request.execute_http_request(validated_args, gate=gate)
+                for call in state.get("tool_calls") or []:
+                    if call.tool == "http_request" and call.args.get("url"):
+                        key = f"{str(call.args.get('method', '')).upper()} {urlparse(str(call.args['url'])).path}"
+                        gate.call_counts[key] = gate.call_counts.get(key, 0) + 1
+                res = await http_request.execute_http_request(
+                    validated_args, gate=gate, timeout_s=config.get("request_timeout_s", 10.0)
+                )
                 tool_status = res.status
                 tool_error = res.error
                 tool_response = res.response
@@ -247,7 +271,7 @@ def make_executor(llm_factory: Callable[[], Any]):
             elif tool_name == "deterministic_generators":
                 tool_status = "ok"
                 tool_error = None
-                tool_response = {"output": "generated_payload", "status": "ok"}
+                tool_response = {"cases": _generated_cases(state.get("spec"), current_task.endpoint)}
             else:
                 tool_status = "tool_error"
                 tool_error = f"Unknown tool: {tool_name}"
@@ -257,11 +281,17 @@ def make_executor(llm_factory: Callable[[], Any]):
 
         duration_ms = max(1.0, (time.time() - start_time) * 1000.0)
 
-        # 3. Tool Health Update
-        th = tool_health.get(tool_name, {"consecutive_failures": 0, "disabled": False})
+        # A tool that rejects its arguments at run time uses up a retry, like a preflight failure
+        if tool_status == "arg_error":
+            retry_count[retry_key] = retry_count.get(retry_key, 0) + 1
+
+        # 3. Tool Health Update. Retries of one task count once, so a single broken endpoint
+        # cannot disable a tool that works everywhere else.
+        th = dict(tool_health.get(tool_name, {"consecutive_failures": 0, "disabled": False}))
         if tool_status in ("ok", "empty"):
             th["consecutive_failures"] = 0
-        else:
+        elif th.get("last_failed_task") != current_task.id:
+            th["last_failed_task"] = current_task.id
             th["consecutive_failures"] = th.get("consecutive_failures", 0) + 1
             if th["consecutive_failures"] >= 5:
                 th["disabled"] = True
@@ -327,6 +357,7 @@ def make_executor(llm_factory: Callable[[], Any]):
             "tool_calls": [record],
             "tool_evidence": {ev_id: evidence},
             "tool_health": tool_health,
+            "retry_count": retry_count,
             "budget": budget,
         }
 

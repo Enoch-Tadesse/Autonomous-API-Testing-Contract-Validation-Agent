@@ -1,5 +1,6 @@
 from __future__ import annotations
 import re
+from pydantic import BaseModel
 from typing import Any, Dict, List
 
 # Sensitive field and header names (case-insensitive substring/equality comparison)
@@ -39,6 +40,9 @@ def redact_string(text: str) -> str:
 
 
 def redact_data(data: Any) -> Any:
+    if isinstance(data, BaseModel):
+        return redact_data(data.model_dump())
+
     if isinstance(data, dict):
         redacted_dict: Dict[str, Any] = {}
         for key, value in data.items():
@@ -49,7 +53,7 @@ def redact_data(data: Any) -> Any:
                 redacted_dict[key] = redact_data(value)
         return redacted_dict
 
-    elif isinstance(data, list):
+    elif isinstance(data, (list, tuple, set)):
         return [redact_data(item) for item in data]
 
     elif isinstance(data, str):

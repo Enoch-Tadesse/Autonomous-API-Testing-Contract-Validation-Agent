@@ -17,6 +17,7 @@ def evaluate_finding(
     finding_id: Optional[str] = None,
     semantic_only: bool = False,
     infra_failure: bool = False,
+    parameter: Optional[str] = None,
 ) -> Finding:
     f_id = finding_id or f"f_{uuid.uuid4().hex[:6]}"
 
@@ -56,6 +57,7 @@ def evaluate_finding(
         status=status,
         severity=severity,
         endpoint=endpoint,
+        parameter=parameter,
         expected=expected,
         actual=actual,
         expectation_basis=basis,
@@ -90,13 +92,17 @@ def classify_result(
             suggested_action="accept",
         )
 
-    # 1. Check for infrastructure failures (timeouts, transport, 502, 503)
-    has_timeout = any(c.name == "timeout_or_transport" for c in failed_checks)
-    if (last_exec and last_exec.status in ("timeout", "tool_error")) or has_timeout:
+    # 1. Check for infrastructure failures (timeouts, transport, 502-504, empty success bodies).
+    # An empty 2xx gives no evidence about the contract, so it is retried and never called a defect.
+    infra_fail = next(
+        (c for c in failed_checks if c.name in ("timeout_or_transport", "service_available", "non_empty")), None
+    )
+    arg_error = bool(last_exec and last_exec.status == "arg_error")
+    if (last_exec and last_exec.status in ("timeout", "tool_error")) or (infra_fail and not arg_error):
         return Critique(
             subtask_id=subtask.id,
             issue_type="infra_failure",
-            feedback=f"Infrastructure or transport failure: {failed_checks[0].detail if failed_checks else last_exec.error}",
+            feedback=f"Infrastructure or transport failure: {infra_fail.detail if infra_fail else last_exec.error}",
             suggested_action="retry_same",
         )
 

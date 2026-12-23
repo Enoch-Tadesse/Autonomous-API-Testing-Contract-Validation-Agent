@@ -1,7 +1,9 @@
 from __future__ import annotations
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Union
+from urllib.parse import parse_qsl, urlsplit
 from app.agent.state import Expectation, TestCase
 
 
@@ -33,8 +35,9 @@ def parse_postman_collection(collection_input: Union[str, Dict[str, Any]]) -> Li
         url_obj = req.get("url", {})
         if isinstance(url_obj, str):
             # Parse simple URL string
-            path_str = url_obj
-            query_dict = {}
+            parsed = urlsplit(re.sub(r"^\{\{[^}]+\}\}", "", url_obj))
+            path_str = parsed.path or "/"
+            query_dict = dict(parse_qsl(parsed.query, keep_blank_values=True))
         else:
             path_segments = url_obj.get("path", [])
             path_str = "/" + "/".join(path_segments)

@@ -7,7 +7,8 @@ class CreateRunRequest(BaseModel):
     spec: Union[str, Dict[str, Any]]
     base_url: str
     postman: Optional[Union[str, Dict[str, Any]]] = None
-    source_path: Optional[str] = None
+    source_path: Optional[str] = Field(default=None, description="Source code to compare with the spec, relative to the workspace")
+    docs: Optional[str] = Field(default=None, description="Prose requirements to compare with the spec")
     config: Optional[Dict[str, Any]] = None
 
 

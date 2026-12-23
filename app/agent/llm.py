@@ -1,10 +1,25 @@
 from __future__ import annotations
+import logging
 import os
 from typing import Any, Optional
 import dotenv
 from langchain.chat_models import init_chat_model
 
 dotenv.load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_MODEL = "google_genai:gemini-3.1-flash-lite"
+
+
+def resolve_model_name(model: Optional[str] = None) -> str:
+    """Return the model that will really be used, after replacing unavailable ones."""
+    name = model or os.environ.get("AGENT_MODEL") or DEFAULT_MODEL
+    if "gemini-3.8-flash" in name or "gemini-2.5-flash" in name:  # overloaded and deprecated
+        logger.warning("Model %s is unavailable; using %s", name, DEFAULT_MODEL)
+        return DEFAULT_MODEL
+    return name
 
 
 def get_llm(model: Optional[str] = None) -> Any:
@@ -14,10 +29,7 @@ def get_llm(model: Optional[str] = None) -> Any:
         os.environ.setdefault("GOOGLE_API_KEY", gemini_key)
         os.environ.setdefault("GEMINI_API_KEY", gemini_key)
 
-    model_name = model or os.environ.get("AGENT_MODEL", "google_genai:gemini-3.1-flash-lite")
-    # If 3.8-flash (overloaded) or 2.5-flash (deprecated) is requested, use fast gemini-3.1-flash-lite
-    if "gemini-3.8-flash" in model_name or "gemini-2.5-flash" in model_name:
-        model_name = "google_genai:gemini-3.1-flash-lite"
-    
+    model_name = resolve_model_name(model)
+
     # Initialize chat model with temperature 0
     return init_chat_model(model_name, temperature=0)

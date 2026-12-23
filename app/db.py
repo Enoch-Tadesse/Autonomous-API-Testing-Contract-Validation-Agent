@@ -1,19 +1,29 @@
 from __future__ import annotations
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 
 DEFAULT_DB_PATH = "data/app.sqlite"
 
 
-def get_connection(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
+@contextmanager
+def get_connection(db_path: str = DEFAULT_DB_PATH) -> Iterator[sqlite3.Connection]:
+    """Yield a connection in a transaction, then close it.
+
+    sqlite3's own context manager commits or rolls back but never closes.
+    """
     if db_path != ":memory:" and not db_path.startswith("file:"):
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db(db_path: str = DEFAULT_DB_PATH) -> None:

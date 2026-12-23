@@ -153,7 +153,7 @@ async def test_http_request_redacts_secrets_in_stored_request():
 @pytest.mark.asyncio
 @respx.mock
 async def test_http_request_dict_truncation():
-    large_dict = {"data": "y" * 10000}
+    large_dict = {"data": "y" * 300_000}
     respx.get("http://localhost:9000/v1/bigjson").mock(
         return_value=httpx.Response(200, json=large_dict)
     )
@@ -163,6 +163,21 @@ async def test_http_request_dict_truncation():
 
     assert result.status == "ok"
     assert "[TRUNCATED]" in str(result.response["body"])
+    assert result.response["truncated"] is True
+
+
+@pytest.mark.tool
+@pytest.mark.asyncio
+@respx.mock
+async def test_http_request_keeps_ordinary_json_whole():
+    """A 10 KB document must stay parseable, or a valid response looks like a schema defect."""
+    document = {"data": "y" * 10_000}
+    respx.get("http://localhost:9000/v1/json").mock(return_value=httpx.Response(200, json=document))
+    args = HttpRequestArgs(method="GET", url="http://localhost:9000/v1/json")
+    result = await execute_http_request(args, gate=HttpGateState(base_url="http://localhost:9000"))
+
+    assert result.response["body"] == document
+    assert result.response["truncated"] is False
 
 
 @pytest.mark.tool

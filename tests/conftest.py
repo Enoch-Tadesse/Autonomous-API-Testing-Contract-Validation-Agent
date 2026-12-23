@@ -9,6 +9,12 @@ import pytest
 from pydantic import BaseModel
 
 
+@pytest.fixture(autouse=True)
+def reports_dir(tmp_path, monkeypatch):
+    """Keep reports written by tests out of the project."""
+    monkeypatch.setenv("REPORTS_DIR", str(tmp_path / "reports"))
+
+
 class FaultRule(BaseModel):
     tool: str
     when_call: Union[int, List[int], Literal["always"]]

@@ -1,0 +1,60 @@
+{
+  "info": {
+    "name": "Restaurant API saved requests",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Nearby, walking distance",
+      "request": {
+        "method": "GET",
+        "url": {
+          "path": [
+            "v1",
+            "restaurants",
+            "nearby"
+          ],
+          "query": [
+            {
+              "key": "lat",
+              "value": "37.7749"
+            },
+            {
+              "key": "lng",
+              "value": "-122.4194"
+            },
+            {
+              "key": "radius",
+              "value": "1500"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Second restaurant",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/v1/restaurants/rest_001"
+      }
+    },
+    {
+      "name": "Favorites, same as a generated test",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "path": [
+            "v1",
+            "favorites"
+          ]
+        }
+      }
+    }
+  ]
+}

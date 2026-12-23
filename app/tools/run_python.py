@@ -78,6 +78,7 @@ def execute_run_python(args: RunPythonArgs) -> RunPythonResult:
             proc = subprocess.Popen(
                 [sys.executable, "-I", str(script_file)],
                 cwd=temp_dir,
+                env={"PATH": "/usr/bin:/bin"},  # keep API keys away from generated code
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

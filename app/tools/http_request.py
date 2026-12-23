@@ -27,9 +27,10 @@ _test_client: Optional[httpx.AsyncClient] = None
 
 class HttpGateState:
 
-    def __init__(self, base_url: str = "http://localhost:9000", allow_mutating: bool = False):
+    def __init__(self, base_url: str = "http://localhost:9000", allow_mutating: bool = False, max_calls_per_endpoint: int = 25):
         self.base_url = base_url.rstrip("/")
         self.allow_mutating = allow_mutating
+        self.max_calls_per_endpoint = max_calls_per_endpoint
         self.call_counts: Dict[str, int] = {}
         self.lock = asyncio.Lock()
 
@@ -44,7 +45,7 @@ def _is_url_allowed(url: str, base_url: str) -> bool:
         return False
 
 
-def _truncate_body(body: Any, max_bytes: int = 8192) -> Any:
+def _truncate_body(body: Any, max_bytes: int = 8192, max_json_bytes: int = 262_144) -> Any:
     if isinstance(body, str):
         if len(body) > max_bytes:
             return body[:max_bytes] + "... [TRUNCATED]"
@@ -52,7 +53,8 @@ def _truncate_body(body: Any, max_bytes: int = 8192) -> Any:
     elif isinstance(body, (dict, list)):
         import json
         dumped = json.dumps(body)
-        if len(dumped) > max_bytes:
+        # JSON keeps a higher limit because a cut-off document cannot be checked against its schema.
+        if len(dumped) > max_json_bytes:
             return dumped[:max_bytes] + "... [TRUNCATED]"
         return body
     return body
@@ -85,10 +87,10 @@ async def execute_http_request(
     parsed = urlparse(args.url)
     endpoint_key = f"{method} {parsed.path}"
     current_calls = gate.call_counts.get(endpoint_key, 0)
-    if current_calls >= 25:
+    if current_calls >= gate.max_calls_per_endpoint:
         return ToolResult(
             status="blocked",
-            error=f"Endpoint call limit exceeded (max 25 calls to {endpoint_key})",
+            error=f"Endpoint call limit exceeded (max {gate.max_calls_per_endpoint} calls to {endpoint_key})",
         )
 
     # Concurrency 1 lock
@@ -113,6 +115,7 @@ async def execute_http_request(
                     headers=args.headers,
                     json=args.body if isinstance(args.body, (dict, list)) else None,
                     content=args.body if isinstance(args.body, (str, bytes)) else None,
+                    timeout=timeout_s,
                 )
             else:
                 async with httpx.AsyncClient(timeout=timeout_s) as client:
@@ -137,6 +140,7 @@ async def execute_http_request(
                 "status": resp.status_code,
                 "headers": dict(resp.headers),
                 "body": truncated_body,
+                "truncated": truncated_body is not body,
             }
 
             return ToolResult(

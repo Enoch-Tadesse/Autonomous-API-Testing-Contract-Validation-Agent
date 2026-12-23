@@ -1,6 +1,8 @@
 from __future__ import annotations
 import inspect
 import json
+import logging
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -10,6 +12,10 @@ from app.agent.decisions import log_decision
 from app.report.builder import ReportNarrative, RecommendationItem
 from app.report.citations import validate_citations
 from app.report.render import render_report_markdown, render_report_json
+from app.validation.redact import redact_data
+
+
+logger = logging.getLogger(__name__)
 
 
 def make_synthesizer(llm_factory: Callable[[], Any]):
@@ -50,8 +56,8 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
                 narrative = await structured.ainvoke(prompt)
             else:
                 narrative = structured.invoke(prompt)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("LLM narrative failed, using the default summary: %s", exc)
 
         if not narrative:
             narrative = ReportNarrative(
@@ -72,12 +78,23 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
             "narrative": narrative,
         }
 
+        # Log the last decision before the run is marked as finished, so that followers see it
+        def _decide_synth(s):
+            return RouteDecision(
+                decision="synthesize_report",
+                reason="Rendered cited validation report and concluded run",
+                next_node="synthesizer",
+            )
+
+        entry = log_decision(state_for_render, "synthesizer", _decide_synth)
+
         # Render report files
         report_md = render_report_markdown(state_for_render)
         report_js = render_report_json(state_for_render)
 
         run_id = state.get("run_id", "run_default")
-        reports_dir = Path("data/reports")
+        run_config = state.get("config") or {}
+        reports_dir = Path(run_config.get("reports_dir") or os.environ.get("REPORTS_DIR", "data/reports"))
         reports_dir.mkdir(parents=True, exist_ok=True)
 
         md_path = reports_dir / f"{run_id}.md"
@@ -98,22 +115,12 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
                     run_id=run_id,
                     status=final_status,
                     created_at=state.get("created_at") or time.time(),
-                    config_json=json.dumps(cfg),
+                    config_json=json.dumps(redact_data(cfg)),
                     stop_reason=stop_reason,
                     db_path=db_path,
                 )
-            except Exception:
-                pass
-
-        # Synthesizer decision log entry
-        def _decide_synth(s):
-            return RouteDecision(
-                decision="synthesize_report",
-                reason="Rendered cited validation report and concluded run",
-                next_node="synthesizer",
-            )
-
-        entry = log_decision(state_for_render, "synthesizer", _decide_synth)
+            except Exception as exc:
+                logger.warning("Could not save the report of %s: %s", run_id, exc)
 
         return {
             "claims": valid_claims,

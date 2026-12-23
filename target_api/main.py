@@ -12,6 +12,7 @@ app = FastAPI(title="Restaurant Discovery API", version="1.0.0")
 state = {
     "bugs": set(),
     "faults": set(),
+    "fault_path": None,  # when set, faults only affect paths starting with this
     "fault_503_count": 0,
     "timeout_once_fired": False,
 }
@@ -60,6 +61,8 @@ async def fault_middleware(request: Request, call_next):
         return await call_next(request)
 
     active_faults = get_active_faults(request)
+    if state["fault_path"] and not request.url.path.startswith(state["fault_path"]):
+        active_faults = set()
 
     if "FAULT_TIMEOUT_ALWAYS" in active_faults:
         await asyncio.sleep(10.0)

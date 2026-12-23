@@ -13,6 +13,7 @@ paths:
           in: query
           required: true
           description: Latitude coordinate (-90 to 90)
+          example: 37.7749
           schema:
             type: number
             minimum: -90
@@ -21,6 +22,7 @@ paths:
           in: query
           required: true
           description: Longitude coordinate (-180 to 180)
+          example: -122.4194
           schema:
             type: number
             minimum: -180
@@ -80,6 +82,7 @@ paths:
           in: path
           required: true
           description: Restaurant ID
+          example: rest_000
           schema:
             type: string
       responses:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 import inspect
+import time
 from typing import Any, Callable, Dict, List, Optional
 from langgraph.types import interrupt
 
@@ -21,7 +22,7 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
         plan: Dict[str, SubTask] = dict(state.get("plan") or {})
         config = state.get("config", {})
         meta_result: Dict[str, Any] = {}
-        clarifications = list(state.get("clarifications") or [])
+        clarifications: List[Dict[str, Any]] = []  # the reducer appends these to earlier answers
         status = state.get("status", "running")
 
         selected_tool = state.get("selected_tool")
@@ -85,6 +86,10 @@ def make_meta_tool_handler(llm_factory: Callable[[], Any]):
             if config.get("interactive", False):
                 answer = interrupt({"question": args.get("question", ""), "options": args.get("options", [])})
                 clarifications.append({"question": args.get("question"), "answer": answer})
+                # Time spent waiting for a person does not count against the run
+                if budget.paused_at and budget.started_at > 0:
+                    budget.started_at += time.time() - budget.paused_at
+                budget.paused_at = None
                 meta_result = {
                     "next_node": "planner",
                     "decision": "request_clarification",

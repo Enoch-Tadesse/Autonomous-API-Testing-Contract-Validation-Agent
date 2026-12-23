@@ -4,17 +4,26 @@ from app.agent.state import Category, Expectation, SubTask, TestCase
 from app.spec.parser import Endpoint
 
 
-def _get_normal_value(schema: Dict[str, Any]) -> Any:
+DEFAULT_AUTH_TOKEN = "test_token"
+
+
+def _get_normal_value(schema: Dict[str, Any], param: Optional[Dict[str, Any]] = None) -> Any:
+    """Pick a valid value: an example from the spec first, then a default, then one within bounds."""
+    for source in (param or {}, schema):
+        if "example" in source:
+            return source["example"]
     if "default" in schema:
         return schema["default"]
+    if schema.get("enum"):
+        return schema["enum"][0]
     p_type = schema.get("type", "string")
     if p_type == "integer":
         min_v = schema.get("minimum", 1)
-        max_v = schema.get("maximum", 100)
+        max_v = schema.get("maximum", max(100, min_v))
         return (min_v + max_v) // 2
     elif p_type == "number":
         min_v = schema.get("minimum", 0.0)
-        max_v = schema.get("maximum", 100.0)
+        max_v = schema.get("maximum", max(100.0, min_v))
         return (min_v + max_v) / 2.0
     elif p_type == "boolean":
         return True
@@ -31,25 +40,39 @@ def _build_baseline_query(endpoint: Endpoint) -> Dict[str, Any]:
         schema = p.get("schema", {})
         name = p["name"]
 
-        if name == "lat":
-            query[name] = 37.7749
-        elif name == "lng":
-            query[name] = -122.4194
-        elif name == "radius":
-            query[name] = 5000
-        elif name == "page":
-            query[name] = 1
-        elif name == "page_size":
-            query[name] = 10
-        else:
-            query[name] = _get_normal_value(schema)
+        query[name] = _get_normal_value(schema, p)
 
     return query
+
+
+def _auth_headers(endpoint: Endpoint, auth_token: Optional[str]) -> Dict[str, str]:
+    if not endpoint.security:
+        return {}
+    return {"Authorization": f"Bearer {auth_token or DEFAULT_AUTH_TOKEN}"}
+
+
+def _value_from_schema(schema: Dict[str, Any]) -> Any:
+    if "example" in schema:
+        return schema["example"]
+    if schema.get("type") == "object" or "properties" in schema:
+        properties = schema.get("properties", {})
+        required = schema.get("required", list(properties))
+        return {name: _value_from_schema(properties[name]) for name in required if name in properties}
+    if schema.get("type") == "array":
+        return [_value_from_schema(schema.get("items", {}))]
+    return _get_normal_value(schema)
+
+
+def _build_baseline_body(endpoint: Endpoint) -> Any:
+    content = (endpoint.request_body or {}).get("content", {})
+    schema = content.get("application/json", {}).get("schema")
+    return _value_from_schema(schema) if schema else None
 
 
 def generate_parameter_test_cases(
     endpoint: Endpoint,
     param: Dict[str, Any],
+    auth_token: Optional[str] = None,
 ) -> List[TestCase]:
     cases: List[TestCase] = []
 
@@ -96,14 +119,15 @@ def generate_parameter_test_cases(
         assert_bad_status = False
 
     # Expected successful response.
-    exp_200 = endpoint.expectations.get(200)
+    documented_success = next((c for c in (200, 201, 204) if c in endpoint.expectations), None)
 
-    if exp_200:
+    if documented_success:
+        success = endpoint.expectations[documented_success]
         good_exp = Expectation(
-            status_codes=[200],
+            status_codes=[documented_success],
             basis="documented",
-            source_ref=exp_200.source_ref,
-            response_schema=exp_200.response_schema,
+            source_ref=success.source_ref,
+            response_schema=success.response_schema,
         )
     else:
         good_exp = Expectation(
@@ -139,10 +163,14 @@ def generate_parameter_test_cases(
             method=endpoint.method,
             path=path,
             query=query,
+            headers=_auth_headers(endpoint, auth_token),
+            body=_build_baseline_body(endpoint),
             mutated_field=param_name,
             expectation=expectation,
             assert_status=assert_status,
             mutated_value=value,
+            minimum=min_val if p_type in ("integer", "number") else None,
+            maximum=max_val if p_type in ("integer", "number") else None,
         )
 
     # 1. Missing required parameter.
@@ -158,8 +186,10 @@ def generate_parameter_test_cases(
         )
 
     # 2. Null value.
-    # Null is meaningful for query parameters, not URL path segments.
-    if location == "query":
+    # Null is sent as an empty value. That is valid for free text, so only test it where it cannot be.
+    is_typed = p_type in ("integer", "number", "boolean")
+    is_restricted = is_typed or bool(schema.get("enum"))
+    if location == "query" and (is_restricted or schema.get("minLength", 0) > 0):
         cases.append(
             make_case(
                 value=None,
@@ -169,18 +199,11 @@ def generate_parameter_test_cases(
         )
 
     # 3. Wrong type.
-    # URL path parameters are strings after URL encoding.
-    # Only numeric path parameters can be meaningfully tested this way.
-    if location == "query" or p_type in ("integer", "number"):
-        wrong_value = (
-            "invalid_string_val"
-            if p_type in ("integer", "number")
-            else 12345
-        )
-
+    # Everything in a URL is text, so only typed or enumerated parameters can have an invalid value.
+    if is_restricted:
         cases.append(
             make_case(
-                value=wrong_value,
+                value="invalid_string_val",
                 expectation=bad_exp,
                 assert_status=assert_bad_status,
             )
@@ -239,18 +262,13 @@ def _build_baseline_path(endpoint: Endpoint) -> str:
             continue
 
         name = param["name"]
-
-        # Preserve the existing seeded restaurant ID.
-        if name == "id":
-            value = "rest_000"
-        else:
-            value = _get_normal_value(param.get("schema", {}))
+        value = _get_normal_value(param.get("schema", {}), param)
 
         path = path.replace(f"{{{name}}}", str(value))
 
     return path
 
-def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
+def generate_endpoint_subtasks(endpoint: Endpoint, auth_token: Optional[str] = None) -> List[SubTask]:
     subtasks: List[SubTask] = []
     task_idx = 1
 
@@ -261,9 +279,8 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         basis="documented" if exp_success else "inferred_prose",
         source_ref=exp_success.source_ref if exp_success else f"openapi#/paths/{endpoint.path}/{endpoint.method}/normal",
     )
-    normal_headers = {}
-    if endpoint.security:
-        normal_headers = {"Authorization": "Bearer test_token"}
+    normal_headers = _auth_headers(endpoint, auth_token)
+    normal_body = _build_baseline_body(endpoint)
     normal_path = _build_baseline_path(endpoint)
 
     normal_tc = TestCase(
@@ -271,6 +288,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         path=normal_path,
         query=_build_baseline_query(endpoint),
         headers=normal_headers,
+        body=normal_body,
         expectation=normal_exp,
     )
     subtasks.append(SubTask(
@@ -296,7 +314,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
 
     # 3. Parameter mutations (boundary and negative)
     for param in endpoint.parameters:
-        cases = generate_parameter_test_cases(endpoint, param)
+        cases = generate_parameter_test_cases(endpoint, param, auth_token)
         schema = param.get("schema", {})
         min_val = schema.get("minimum")
         max_val = schema.get("maximum")
@@ -344,7 +362,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         # Missing auth
         tc_no_auth = TestCase(
             method=endpoint.method,
-            path=endpoint.path,
+            path=normal_path,
             query=_build_baseline_query(endpoint),
             headers={},
             expectation=auth_exp,
@@ -362,7 +380,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         # Invalid auth
         tc_invalid_auth = TestCase(
             method=endpoint.method,
-            path=endpoint.path,
+            path=normal_path,
             query=_build_baseline_query(endpoint),
             headers={"Authorization": "invalid_token"},
             expectation=auth_exp,
@@ -387,8 +405,9 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
         )
         tc_p1 = TestCase(
             method=endpoint.method,
-            path=endpoint.path,
+            path=normal_path,
             query={**_build_baseline_query(endpoint), "page": 1, "page_size": 2},
+            headers=normal_headers,
             expectation=page_exp,
         )
         subtasks.append(SubTask(
@@ -403,8 +422,9 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
 
         tc_p2 = TestCase(
             method=endpoint.method,
-            path=endpoint.path,
+            path=normal_path,
             query={**_build_baseline_query(endpoint), "page": 2, "page_size": 2},
+            headers=normal_headers,
             expectation=page_exp,
         )
         subtasks.append(SubTask(
@@ -420,12 +440,12 @@ def generate_endpoint_subtasks(endpoint: Endpoint) -> List[SubTask]:
     return subtasks
 
 
-def generate_subtasks(endpoints: List[Endpoint]) -> List[SubTask]:
+def generate_subtasks(endpoints: List[Endpoint], auth_token: Optional[str] = None) -> List[SubTask]:
     """Generate all subtasks across all provided endpoints."""
     all_subtasks: List[SubTask] = []
     idx = 1
     for ep in endpoints:
-        tasks = generate_endpoint_subtasks(ep)
+        tasks = generate_endpoint_subtasks(ep, auth_token)
         for t in tasks:
             t.id = f"t_{idx:03d}"
             all_subtasks.append(t)

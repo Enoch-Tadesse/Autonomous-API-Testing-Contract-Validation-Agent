@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+from app.validation.redact import redact_data
 from typing import Any, Dict, List, Optional
 from app.agent.state import Finding, Claim, Evidence, ToolCallRecord, SubTask
 
@@ -66,13 +67,14 @@ def render_report_markdown(state: Dict[str, Any]) -> str:
     lines.append(f"| Replans Used | {budget.get('replans_used', 0)} |")
     lines.append(f"| Confirmed Defects | {len(confirmed)} |")
     lines.append(f"| Suspected Issues | {len(suspected)} |")
-    lines.append(f"| Inconclusive Tests | {len(inconclusive)} |")
+    lines.append(f"| Inconclusive Tests | {sum(1 for t in plan.values() if getattr(t, 'outcome', '') == 'inconclusive')} |")
     lines.append("")
 
     # Helper for rendering findings
     def render_finding_block(f: Finding) -> List[str]:
         f_lines = [
-            f"### [{f.severity.upper()}] {f.classification}: `{f.endpoint}`",
+            f"### [{f.severity.upper()}] {f.classification}: `{f.endpoint}`"
+            + (f", parameter `{f.parameter}`" if f.parameter else ""),
             f"- **Finding ID:** `{f.id}`",
             f"- **Expected:** {f.expected}",
             f"- **Actual:** {f.actual}",
@@ -121,19 +123,30 @@ def render_report_markdown(state: Dict[str, Any]) -> str:
 
     # 4. Inconclusive Tests
     lines.append("## Inconclusive Tests")
-    if inconclusive:
-        for f in inconclusive:
-            lines.extend(render_finding_block(f))
-    else:
+    unresolved = [t for t in plan.values() if getattr(t, "outcome", "") == "inconclusive"]
+    for f in inconclusive:
+        lines.extend(render_finding_block(f))
+    for t in unresolved:
+        reason = getattr(t, "note", None) or "No reason recorded"
+        lines.append(f"- **{getattr(t, 'endpoint', '')}**: {getattr(t, 'objective', '')}. {reason}")
+    if unresolved:
+        lines.append("")
+    if not inconclusive and not unresolved:
         lines.append("No tests inconclusive.")
         lines.append("")
 
     # 5. Coverage by Endpoint and Category
     lines.append("## Coverage by Endpoint and Category")
-    lines.append("| Endpoint | Category | Status | Outcome |")
-    lines.append("|---|---|---|---|")
+    lines.append("| Endpoint | Category | Tests | Passed | Failed | Inconclusive | Not run |")
+    lines.append("|---|---|---|---|---|---|---|")
+    coverage: Dict[Any, List[str]] = {}
     for t in plan.values():
-        lines.append(f"| `{getattr(t, 'endpoint', '')}` | {getattr(t, 'category', '')} | {getattr(t, 'status', '')} | {getattr(t, 'outcome', '')} |")
+        key = (getattr(t, "endpoint", ""), getattr(t, "category", ""))
+        coverage.setdefault(key, []).append(getattr(t, "outcome", ""))
+    for (endpoint, category), outcomes in coverage.items():
+        counts = [outcomes.count(o) for o in ("pass", "fail", "inconclusive")]
+        row = [len(outcomes), *counts, len(outcomes) - sum(counts)]
+        lines.append(f"| `{endpoint}` | {category} | {' | '.join(str(n) for n in row)} |")
     lines.append("")
 
     # 6. Execution Statistics
@@ -182,7 +195,7 @@ def render_report_json(state: Dict[str, Any]) -> Dict[str, Any]:
     if hasattr(budget, "model_dump"):
         budget = budget.model_dump()
 
-    return {
+    return redact_data({
         "run_id": state.get("run_id"),
         "base_url": state.get("base_url"),
         "status": state.get("status"),
@@ -204,4 +217,4 @@ def render_report_json(state: Dict[str, Any]) -> Dict[str, Any]:
             k: t.model_dump() if hasattr(t, "model_dump") else t
             for k, t in plan.items()
         },
-    }
+    })

@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 import asyncio
 import time
 import pytest
@@ -540,7 +541,7 @@ async def test_http_request_timeout_inconclusive(monkeypatch):
     # Task 1 times out, Task 2 succeeds
     call_counts = {"t_timeout": 0, "t_ok": 0}
 
-    async def fake_http(args, gate=None):
+    async def fake_http(args, gate=None, timeout_s=10.0):
         if "timeout" in args.url:
             call_counts["t_timeout"] += 1
             return ToolResult(status="timeout", error="Read timed out", response={})
@@ -594,7 +595,7 @@ async def test_tool_disabled_after_five_consecutive_failures(monkeypatch):
     from app.tools.registry import ToolResult
     from app.tools import http_request
 
-    async def fake_failing_http(args, gate=None):
+    async def fake_failing_http(args, gate=None, timeout_s=10.0):
         return ToolResult(status="tool_error", error="500 Internal Server Error", response={"status": 500})
 
     monkeypatch.setattr(http_request, "execute_http_request", fake_failing_http)
@@ -831,7 +832,7 @@ async def test_partial_report_content(tmp_path):
     visited, final_state = await run_and_collect_visited(graph, initial_state, cfg)
 
     from pathlib import Path
-    reports = list(Path("data/reports").glob(f"{final_state['run_id']}*.md"))
+    reports = list(Path(os.environ["REPORTS_DIR"]).glob(f"{final_state['run_id']}*.md"))
     assert len(reports) > 0
     report_text = reports[0].read_text(encoding="utf-8")
 
