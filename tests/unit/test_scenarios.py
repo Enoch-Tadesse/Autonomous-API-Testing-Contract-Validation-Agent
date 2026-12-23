@@ -68,3 +68,18 @@ def test_scenario_structure():
             assert "expect" in data, f"Scenario {sc_id} missing 'expect'"
             expect = data["expect"]
             assert "status" in expect, f"Scenario {sc_id} expect missing 'status'"
+
+
+def test_yaml_files_match_generator():
+    from scripts.generate_scenarios import SCENARIOS
+    scenarios_dir = os.path.join(os.path.dirname(__file__), "../../eval/scenarios")
+    for scenario in SCENARIOS:
+        with open(os.path.join(scenarios_dir, f"{scenario['id']}.yaml"), encoding="utf-8") as f:
+            assert yaml.safe_load(f) == scenario, f"{scenario['id']}.yaml is out of date"
+
+
+def test_every_expectation_is_checked():
+    from eval.predicates import SUPPORTED_EXPECTATIONS
+    from scripts.generate_scenarios import SCENARIOS
+    for scenario in SCENARIOS:
+        assert set(scenario["expect"]) <= SUPPORTED_EXPECTATIONS, scenario["id"]

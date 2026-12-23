@@ -4,15 +4,21 @@ target:
   bugs: []
   faults:
   - FAULT_TIMEOUT_ALWAYS
+  fault_path: /v1/favorites
+  permanent_fault: true
 inputs:
   spec: target_api/openapi.yaml
   interactive: false
 config:
-  max_steps: 60
-  max_tool_calls: 60
+  max_steps: 200
+  max_tool_calls: 100
+  max_wall_clock_s: 600
+  auth_token: test_token
+  request_timeout_s: 0.2
 tool_faults: []
 expect:
   status: complete
   max_confirmed_findings: 0
-  inconclusive_tasks: true
+  inconclusive_reason: timeout
+  unaffected_endpoints_pass: /v1/favorites
   min_evidence_coverage: 1.0

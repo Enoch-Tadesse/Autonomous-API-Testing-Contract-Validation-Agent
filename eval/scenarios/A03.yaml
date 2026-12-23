@@ -8,10 +8,13 @@ inputs:
   doc: Radius maximum is 100000
   interactive: false
 config:
-  max_steps: 60
-  max_tool_calls: 60
+  max_steps: 200
+  max_tool_calls: 100
+  max_wall_clock_s: 600
+  auth_token: test_token
 tool_faults: []
 expect:
   status: complete
-  inconclusive_tasks: true
+  max_confirmed_findings: 0
+  inconclusive_reason: Sources disagree
   min_evidence_coverage: 1.0

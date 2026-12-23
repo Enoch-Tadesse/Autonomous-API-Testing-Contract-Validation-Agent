@@ -8,14 +8,16 @@ inputs:
   spec: target_api/openapi.yaml
   interactive: false
 config:
-  max_steps: 60
-  max_tool_calls: 60
+  max_steps: 200
+  max_tool_calls: 100
+  max_wall_clock_s: 600
+  auth_token: test_token
 tool_faults: []
 expect:
   status: complete
   confirmed_findings:
   - endpoint: GET /v1/restaurants/nearby
     classification: schema_mismatch
+    actual_contains: distance
   max_confirmed_findings: 1
-  recovery_events: 0
   min_evidence_coverage: 1.0

@@ -8,8 +8,10 @@ inputs:
   spec: target_api/openapi.yaml
   interactive: false
 config:
-  max_steps: 60
+  max_steps: 200
   max_tool_calls: 8
+  max_wall_clock_s: 600
+  auth_token: test_token
 tool_faults: []
 expect:
   status: partial

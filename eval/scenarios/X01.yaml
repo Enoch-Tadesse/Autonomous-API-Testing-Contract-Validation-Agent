@@ -11,6 +11,8 @@ inputs:
 config:
   max_steps: 15
   max_tool_calls: 30
+  max_wall_clock_s: 600
+  auth_token: test_token
 tool_faults: []
 expect:
   status: partial

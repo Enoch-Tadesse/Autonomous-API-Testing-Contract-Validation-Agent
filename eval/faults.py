@@ -1,6 +1,6 @@
 from __future__ import annotations
 import inspect
-from typing import Callable, List, Optional, Union, Literal
+from typing import Any, Callable, List, Optional, Union, Literal
 from pydantic import BaseModel
 
 
@@ -15,6 +15,18 @@ class FaultEvent(BaseModel):
     call_index: int
     fault: str
     subtask_id: Optional[str] = None
+
+
+class FaultedResult(BaseModel):
+    """Has the fields of every tool result, so an injected fault takes the same path as a real one."""
+    status: str
+    error: Optional[str] = None
+    response: dict[str, Any] = {}
+    chunks: list[Any] = []
+    results: list[Any] = []
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: int = 0
 
 
 class FaultInjector:
@@ -42,15 +54,15 @@ class FaultInjector:
             if rule.fault == "timeout":
                 raise TimeoutError(f"Injected timeout for {tool_name}")
             elif rule.fault == "empty":
-                return ""
+                return FaultedResult(status="empty")
             elif rule.fault == "malformed_json":
-                return "{malformed:json"
+                return FaultedResult(status="ok", response={"status": 200, "headers": {}, "body": "{malformed:json"})
             elif rule.fault == "raise":
                 raise RuntimeError(f"Injected exception for {tool_name}")
             elif rule.fault == "nonzero_exit":
-                return {"status": "nonzero_exit", "exit_code": 1, "error": "Injected nonzero exit"}
+                return FaultedResult(status="nonzero_exit", exit_code=1, error="Injected nonzero exit")
             elif rule.fault == "bad_args":
-                return {"status": "arg_error", "error": "Injected bad args"}
+                return FaultedResult(status="arg_error", error="Injected bad args")
             return None
 
         if is_async:

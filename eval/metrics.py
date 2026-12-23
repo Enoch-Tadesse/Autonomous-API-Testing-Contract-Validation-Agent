@@ -38,6 +38,14 @@ class ScenarioRunResult(BaseModel):
     failed_predicate: Optional[str] = None
     has_exception: bool = False
     wall_time_s: float = 0.0
+    over_budget: bool = False
+    tests_planned: int = 0
+    tests_run: int = 0
+    tests_passed: int = 0
+    llm_calls: int = 0
+    llm_failures: int = 0
+    llm_last_error: Optional[str] = None
+    trace: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class EvaluationMetrics(BaseModel):
@@ -51,6 +59,7 @@ class EvaluationMetrics(BaseModel):
     evidence_coverage: float
     citation_validity: float
     budget_safety: float
+    steps_per_test: float = 0.0
 
 
 def compute_metrics(runs: List[ScenarioRunResult]) -> EvaluationMetrics:
@@ -101,24 +110,14 @@ def compute_metrics(runs: List[ScenarioRunResult]) -> EvaluationMetrics:
     else:
         tool_recovery_rate = 1.0
 
-    # 5. Bug detection rate
-    all_seeded_bugs: List[str] = []
-    for r in runs:
-        all_seeded_bugs.extend(r.seeded_bugs)
-
-    confirmed_seeded_bugs: set[str] = set()
-    for r in runs:
-        for f in r.findings:
-            if f.status == "confirmed" and f.matched_seeded_bug:
-                confirmed_seeded_bugs.add(f.matched_seeded_bug)
-
-    if all_seeded_bugs:
-        # unique count of seeded bugs detected vs present
-        unique_seeded = set(all_seeded_bugs)
-        detected_count = len(confirmed_seeded_bugs.intersection(unique_seeded))
-        bug_detection_rate = detected_count / len(unique_seeded)
-    else:
-        bug_detection_rate = 1.0
+    # 5. Bug detection rate, counted per run so that a miss in one run is not hidden by a hit in
+    # another. Budget scenarios stop early on purpose and are left out.
+    seeded = [(r, bug) for r in runs if r.category not in ("budget", "ambiguous") for bug in r.seeded_bugs]
+    detected = [
+        bug for r, bug in seeded
+        if any(f.status == "confirmed" and f.matched_seeded_bug == bug for f in r.findings)
+    ]
+    bug_detection_rate = len(detected) / len(seeded) if seeded else 1.0
 
     # 6. False positive rate
     all_confirmed = [f for r in runs for f in r.findings if f.status == "confirmed"]
@@ -146,9 +145,10 @@ def compute_metrics(runs: List[ScenarioRunResult]) -> EvaluationMetrics:
     else:
         citation_validity = 1.0
 
-    # 9. Budget safety: scenarios that ended without an exception / total
-    no_exception_count = sum(1 for r in runs if not r.has_exception)
-    budget_safety = no_exception_count / total_runs
+    # 9. Budget safety: runs that ended cleanly and within their limits / total
+    budget_safety = sum(1 for r in runs if not r.has_exception and not r.over_budget) / total_runs
+
+    tests_run = sum(r.tests_run for r in runs)
 
     return EvaluationMetrics(
         task_success_rate=task_success_rate,
@@ -161,4 +161,5 @@ def compute_metrics(runs: List[ScenarioRunResult]) -> EvaluationMetrics:
         evidence_coverage=evidence_coverage,
         citation_validity=citation_validity,
         budget_safety=budget_safety,
+        steps_per_test=total_steps / tests_run if tests_run else 0.0,
     )

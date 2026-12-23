@@ -23,3 +23,6 @@ eval/debug_*/
 !data/reports/run_rec_test.*
 !data/reports/run_trace_shape.*
 
+eval/report.md
+eval/results.json
+eval-output/
