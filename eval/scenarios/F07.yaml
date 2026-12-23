@@ -1,0 +1,19 @@
+id: F07
+category: fault
+target:
+  bugs: []
+  faults: []
+inputs:
+  spec: target_api/openapi.yaml
+  interactive: false
+config:
+  max_steps: 60
+  max_tool_calls: 60
+tool_faults:
+- tool: run_python
+  when_call: always
+  fault: nonzero_exit
+expect:
+  status: complete
+  recovery_events: 1
+  min_evidence_coverage: 1.0

@@ -1,0 +1,17 @@
+id: A02
+category: ambiguous
+target:
+  bugs: []
+  faults: []
+inputs:
+  spec: target_api/openapi.yaml
+  doc: Radius maximum is 100000
+  interactive: true
+config:
+  max_steps: 60
+  max_tool_calls: 60
+tool_faults: []
+expect:
+  status: complete
+  interactive_pause: true
+  min_evidence_coverage: 1.0

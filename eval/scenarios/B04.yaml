@@ -1,0 +1,21 @@
+id: B04
+category: seeded_bug
+target:
+  bugs:
+  - BUG_MISSING_LNG_500
+  faults: []
+inputs:
+  spec: target_api/openapi.yaml
+  interactive: false
+config:
+  max_steps: 60
+  max_tool_calls: 60
+tool_faults: []
+expect:
+  status: complete
+  confirmed_findings:
+  - endpoint: GET /v1/restaurants/nearby
+    classification: server_error
+  max_confirmed_findings: 1
+  recovery_events: 0
+  min_evidence_coverage: 1.0

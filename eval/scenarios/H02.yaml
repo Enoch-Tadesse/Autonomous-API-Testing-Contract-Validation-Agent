@@ -1,0 +1,17 @@
+id: H02
+category: happy_path
+target:
+  bugs: []
+  faults: []
+inputs:
+  spec: target_api/openapi.yaml
+  interactive: false
+config:
+  max_steps: 60
+  max_tool_calls: 60
+tool_faults: []
+expect:
+  status: complete
+  confirmed_findings: []
+  max_confirmed_findings: 0
+  min_evidence_coverage: 1.0
