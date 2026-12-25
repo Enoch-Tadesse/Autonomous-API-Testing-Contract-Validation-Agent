@@ -4,15 +4,15 @@ import json
 import os
 import tempfile
 import time
-import uuid
 import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 
-from app.agent.state import AgentState, Budget
+from app.agent.state import Budget
+from app.api.launch import is_public_site, launch_run
 from app.api.schemas import (
     CancelRunResponse,
     CreateRunRequest,
@@ -32,6 +32,13 @@ from app import db
 router = APIRouter()
 
 FINISHED = ("complete", "partial", "failed")
+
+
+def full_api_only() -> None:
+    """A public server only offers the website, whose runs are limited in what they can reach and use."""
+    if is_public_site():
+        raise HTTPException(status_code=403, detail="This endpoint is turned off on the public site")
+
 
 
 async def _load_run(request: Request, run_id: str) -> Optional[Dict[str, Any]]:
@@ -62,7 +69,10 @@ async def health_check():
     return {"status": "ok"}
 
 
-@router.post("/runs", status_code=status.HTTP_202_ACCEPTED, response_model=CreateRunResponse)
+@router.post(
+    "/runs", dependencies=[Depends(full_api_only)],
+    status_code=status.HTTP_202_ACCEPTED, response_model=CreateRunResponse,
+)
 async def create_run(req: CreateRunRequest, request: Request):
     if not req.base_url:
         raise HTTPException(status_code=422, detail="base_url is required")
@@ -105,99 +115,18 @@ async def create_run(req: CreateRunRequest, request: Request):
             raise HTTPException(status_code=422, detail="source_path must exist inside the workspace directory")
         source_path = str(resolved)
 
-    run_id = f"run_{uuid.uuid4().hex[:8]}"
-    db_path = _get_db_path(request)
     config = dict(req.config or {})
     config.pop("reports_dir", None)  # clients must not choose where the server writes
-    config["base_url"] = req.base_url
-    config["db_path"] = db_path
-    config.setdefault("backoff_base_s", 0.5)
-
-    b = Budget(
-        max_steps=config.get("max_steps", int(os.environ.get("DEFAULT_MAX_STEPS", 200))),
-        max_tool_calls=config.get("max_tool_calls", int(os.environ.get("DEFAULT_MAX_TOOL_CALLS", 100))),
-        max_replans=config.get("max_replans", 5),
-        max_wall_clock_s=config.get("max_wall_clock_s", int(os.environ.get("DEFAULT_MAX_WALL_CLOCK_S", 600))),
-        max_retries_per_tool=config.get("max_retries_per_tool", int(os.environ.get("DEFAULT_MAX_RETRIES_PER_TOOL", 2))),
-        max_attempts_per_task=config.get("max_attempts_per_task", 4),
-        started_at=time.time(),
+    run_id = launch_run(
+        request.app,
+        spec=spec_data,
+        base_url=req.base_url,
+        config=config,
+        db_path=_get_db_path(request),
+        docs=req.docs,
+        postman=postman_data,
+        source_path=source_path,
     )
-
-    initial_state: AgentState = {
-        "run_id": run_id,
-        "base_url": req.base_url,
-        "config": config,
-        "spec": spec_data,
-        "source_path": source_path,
-        "doc_text": req.docs,
-        "postman": postman_data,
-        "conflicts": {},
-        "plan": {},
-        "plan_dirty": False,
-        "current_task_id": None,
-        "selected_tool": None,
-        "tool_args": {},
-        "last_exec": None,
-        "tool_calls": [],
-        "tool_evidence": {},
-        "claims": [],
-        "validation": None,
-        "critique_feedback": [],
-        "hypotheses": {},
-        "findings": {},
-        "retry_count": {},
-        "tool_health": {},
-        "budget": b,
-        "pending_meta": None,
-        "meta_result": None,
-        "clarifications": [],
-        "decision_log": [],
-        "status": "running",
-    }
-
-    # Record run in DB
-    db.save_run(
-        run_id=run_id,
-        status="running",
-        created_at=time.time(),
-        config_json=json.dumps(redact_data(config)),
-        stop_reason=None,
-        db_path=db_path,
-    )
-
-    # Launch background graph task
-    graph = request.app.state.graph
-    cfg = {"configurable": {"thread_id": run_id}, "recursion_limit": b.max_steps * 3 + 20}
-
-    async def _run_task():
-        try:
-            async for _ in graph.astream(initial_state, config=cfg, stream_mode="updates"):
-                pass
-        except asyncio.CancelledError:
-            db.save_run(
-                run_id=run_id,
-                status="failed",
-                created_at=time.time(),
-                config_json=json.dumps(redact_data(config)),
-                stop_reason="cancelled",
-                db_path=db_path,
-            )
-            raise
-        except Exception as ex:
-            db.save_run(
-                run_id=run_id,
-                status="failed",
-                created_at=time.time(),
-                config_json=json.dumps(redact_data(config)),
-                stop_reason=str(ex),
-                db_path=db_path,
-            )
-
-    t = asyncio.create_task(_run_task())
-    if not hasattr(request.app.state, "tasks"):
-        request.app.state.tasks = {}
-    request.app.state.tasks[run_id] = t
-
     return CreateRunResponse(run_id=run_id, status="running")
 
 
@@ -310,7 +239,12 @@ async def get_run_events(run_id: str, request: Request):
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
-@router.post("/runs/{run_id}/documents", status_code=status.HTTP_201_CREATED, response_model=DocumentUploadResponse)
+@router.post(
+    "/runs/{run_id}/documents",
+    dependencies=[Depends(full_api_only)],
+    status_code=status.HTTP_201_CREATED,
+    response_model=DocumentUploadResponse,
+)
 async def upload_document(run_id: str, request: Request, file: UploadFile = File(...)):
     filename = file.filename or "document.txt"
     ext = Path(filename).suffix.lower()
@@ -340,7 +274,7 @@ async def upload_document(run_id: str, request: Request, file: UploadFile = File
             os.remove(tmp_path)
 
 
-@router.post("/runs/{run_id}/resume", response_model=ResumeResponse)
+@router.post("/runs/{run_id}/resume", dependencies=[Depends(full_api_only)], response_model=ResumeResponse)
 async def resume_run(run_id: str, req: ResumeRequest, request: Request):
     graph = request.app.state.graph
     db_path = _get_db_path(request)

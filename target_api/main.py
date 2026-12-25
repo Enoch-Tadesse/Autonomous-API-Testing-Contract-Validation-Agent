@@ -39,6 +39,7 @@ def get_active_bugs(request: Request) -> set:
     # Allow request state override
     if hasattr(request.app.state, "bugs") and request.app.state.bugs:
         bugs.update(request.app.state.bugs)
+    bugs.update(getattr(request.state, "bugs", ()))  # chosen for this request only
     return bugs
 
 

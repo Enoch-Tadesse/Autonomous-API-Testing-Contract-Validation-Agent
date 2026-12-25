@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Testing Agent</title>
+<meta name="description" content="An agent that reads an API's contract, tests the API against it and proves what is broken. Try the demo or upload your own OpenAPI file.">
+<meta name="theme-color" content="#000002">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <p class="name"><img src="/static/icon.svg" alt="" width="18" height="18">API Testing Agent</p>
+  <nav class="modes" aria-label="What to test">
+    <a href="/demo" data-page>Demo</a>
+    <a href="/live" data-page>Your API</a>
+  </nav>
+  <div class="top-links">
+    <button type="button" class="link" id="open-tour">Take a tour</button>
+    <a href="/" class="link" data-page>Back to landing</a>
+  </div>
+</header>
+
+<div class="layout">
+  <form class="setup" id="setup" autocomplete="off" novalidate>
+    <div class="fields">
+      <fieldset data-panel="demo" id="step-bugs">
+        <legend>Hide some bugs</legend>
+        <p class="hint">They go into a small restaurant API. The agent isn't told which you chose. <button type="button" class="link" id="open-contract">Read its contract</button></p>
+        <div id="bugs"></div>
+      </fieldset>
+
+      <fieldset data-panel="custom" id="step-contract" hidden>
+        <legend>Your contract</legend>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".json,.yaml,.yml,application/json,application/yaml">
+          <b id="drop-title">Choose an OpenAPI file</b>
+          <span id="drop-text">or drop it here. JSON or YAML, version 3, up to 2 MB.</span>
+        </label>
+        <button type="button" class="link small" id="open-paste">Paste the text instead</button>
+        <p class="error" data-error="contract" role="alert" hidden></p>
+      </fieldset>
+
+      <div data-panel="custom" id="custom-details" hidden>
+        <div class="field" id="step-address">
+          <label for="address">Address of the running API</label>
+          <input id="address" type="url" placeholder="https://api.example.com/v1" spellcheck="false" maxlength="500">
+          <p class="error" data-error="address" role="alert" hidden></p>
+        </div>
+        <fieldset class="field" id="step-endpoints">
+          <legend>Endpoints <span id="test-count"></span></legend>
+          <div id="endpoints"></div>
+          <p class="error" data-error="endpoints" role="alert" hidden></p>
+        </fieldset>
+        <fieldset class="field" id="step-examples" hidden>
+          <legend>Real values to use</legend>
+          <p class="hint">The contract gives no example for these. Without one, those tests may give no verdict.</p>
+          <div id="examples"></div>
+        </fieldset>
+        <div class="field" id="step-token" hidden>
+          <label for="token">API token <small>if you have one</small></label>
+          <input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="4000">
+          <p class="hint">Sent only to your API. Without it, endpoints that need a login are skipped.</p>
+          <p class="error" data-error="token" role="alert" hidden></p>
+        </div>
+        <label class="tick" id="mutating-row"><input type="checkbox" id="mutating"><span>Also test POST, PUT, PATCH and DELETE <small>This changes data in your API.</small></span></label>
+        <label class="tick"><input type="checkbox" id="permitted"><span>I'm allowed to test this API <small>Google's Gemini will see some of its responses.</small></span></label>
+        <p class="error" data-error="permitted" role="alert" hidden></p>
+      </div>
+
+      <div class="field" id="step-key">
+        <label for="key">Gemini API key <small>you can add it later</small></label>
+        <input id="key" type="password" autocomplete="off" spellcheck="false" maxlength="200" aria-describedby="key-hint">
+        <p class="error" data-error="key" role="alert" hidden></p>
+        <p class="hint" id="key-hint">Used for your runs and never saved. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></p>
+      </div>
+    </div>
+
+    <div class="go" id="step-start">
+      <p class="error" data-error="start" role="alert" hidden></p>
+      <button type="submit" class="primary" id="start">Start the inspection</button>
+      <button type="button" class="secondary" id="stop" hidden>Stop</button>
+    </div>
+  </form>
+
+  <main class="stage" id="stage">
+    <div class="status" id="status">
+      <h1 id="headline" tabindex="-1"></h1>
+      <p id="subline"></p>
+      <div class="progress" id="progress" hidden>
+        <progress id="bar" value="0" max="1" aria-label="Tests finished"></progress>
+        <span id="count"></span>
+        <button type="button" class="link" id="skip">Skip to the result</button>
+      </div>
+    </div>
+    <div id="result" hidden></div>
+    <div id="tests">
+    <p id="tally" hidden></p>
+    <div id="wall"></div>
+    <ul class="legend" id="legend" aria-label="What the tiles mean">
+      <li><i class="tile pass"></i>Passed</li>
+      <li><i class="tile fail"></i>Broke the contract</li>
+      <li><i class="tile unsure"></i>No verdict</li>
+      <li><i class="tile skipped"></i>Skipped</li>
+      <li><i class="plus">+</i>Added by the agent</li>
+    </ul>
+    <details class="log"><summary>Agent log</summary><ol id="log"></ol></details>
+    <p class="note">Gemini chooses the order of the tests, reviews the first <span id="reviews">few</span> passing responses and writes the summary. Fixed checks, not Gemini, decide what counts as a defect.</p>
+    </div>
+  </main>
+</div>
+
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <div class="board" id="board" aria-hidden="true"></div>
+  <div class="welcome-text">
+    <h2 id="welcome-title" tabindex="-1" autofocus>Catch an API breaking its own contract</h2>
+    <p>This agent reads an API's documentation, works out the tests, runs them and proves what's wrong.</p>
+    <div class="welcome-actions">
+      <a href="/demo" class="primary" data-page data-tour>Show me with a demo</a>
+      <a href="/live" class="secondary" data-page data-tour>Test my own API</a>
+    </div>
+    <a href="/demo" class="link" data-page>Look around on my own</a>
+  </div>
+  <footer class="developer">
+    <span>Developed by Henok Tadesse</span>
+    <a href="https://github.com/Enoch-Tadesse" target="_blank" rel="noopener">GitHub</a>
+    <a href="https://www.linkedin.com/in/henok-t-k/" target="_blank" rel="noopener">LinkedIn</a>
+  </footer>
+</dialog>
+
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-top"><h2 id="dialog-title"></h2><a class="link" id="dialog-download" hidden>Download</a><button type="button" class="link" id="dialog-close">Close</button></div>
+  <div id="dialog-body"></div>
+</dialog>
+
+<div id="spot" aria-hidden="true"></div>
+<div id="coach" role="dialog" aria-labelledby="coach-title" aria-describedby="coach-text" tabindex="-1" inert>
+  <div id="coach-progress" aria-hidden="true"></div>
+  <div id="coach-body">
+    <h2 id="coach-title"></h2>
+    <p id="coach-text"></p>
+  </div>
+  <div class="coach-actions">
+    <button type="button" class="link" id="coach-close">Leave tour</button>
+    <button type="button" class="secondary" id="coach-later" hidden>Add it later</button>
+    <button type="button" class="primary" id="coach-next"></button>
+  </div>
+</div>
+
+<noscript><p class="noscript">This page needs JavaScript.</p></noscript>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

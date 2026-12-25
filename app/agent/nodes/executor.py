@@ -215,8 +215,14 @@ def make_executor(llm_factory: Callable[[], Any]):
         tool_error: Optional[str] = None
         tool_response: Dict[str, Any] = {}
 
+        # Contracts and responses are untrusted, so a run can limit which tools they could lead the model to
+        allowed_tools = (state.get("config") or {}).get("allowed_tools")
+
         try:
-            if tool_name == "http_request":
+            if allowed_tools is not None and tool_name not in allowed_tools:
+                tool_status = "blocked"
+                tool_error = f"Tool {tool_name} is not allowed in this run"
+            elif tool_name == "http_request":
                 config = state.get("config", {})
                 gate = HttpGateState(
                     base_url=state.get("base_url", "http://testserver"),

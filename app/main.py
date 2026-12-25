@@ -7,6 +7,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.agent.graph import build_graph, default_llm_factory
 from app.api.routes import router as api_router
+from app.api.web import add_website
 from app import db
 
 
@@ -92,3 +93,4 @@ async def ensure_state_middleware(request: Request, call_next):
 
 
 app.include_router(api_router)
+add_website(app)

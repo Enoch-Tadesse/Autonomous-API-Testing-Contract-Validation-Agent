@@ -35,6 +35,7 @@ from eval.metrics import (
     compute_metrics,
 )
 from eval.predicates import first_failure
+from target_api.bugs import match_finding
 
 load_dotenv()
 
@@ -46,16 +47,6 @@ TRACED_SCENARIOS = {
     "X01": "stopping when the step budget runs out",
 }
 INFRA_CHECKS = {"timeout_or_transport", "service_available", "non_empty"}
-
-# Which finding proves that each seeded bug was found: classification, endpoint, parameter
-BUG_SIGNATURES = {
-    "BUG_RADIUS_MIN": ("contract_violation", "/v1/restaurants/nearby", "radius"),
-    "BUG_LAT_RANGE": ("contract_violation", "/v1/restaurants/nearby", "lat"),
-    "BUG_DISTANCE_STRING": ("schema_mismatch", "/v1/restaurants/nearby", None),
-    "BUG_MISSING_LNG_500": ("server_error", "/v1/restaurants/nearby", None),
-    "BUG_PAGE_DUP": ("pagination_defect", "/v1/restaurants/nearby", None),
-    "BUG_AUTH_BYPASS": ("auth_defect", "/v1/favorites", None),
-}
 
 
 class TimeoutASGITransport(ASGITransport):
@@ -132,16 +123,6 @@ class LLMUsage:
 
 def load_all_scenarios() -> List[Dict[str, Any]]:
     return [yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted((EVAL_DIR / "scenarios").glob("*.yaml"))]
-
-
-def match_finding_to_bug(finding: Finding, seeded_bugs: List[str]) -> Optional[str]:
-    for bug in seeded_bugs:
-        classification, endpoint, parameter = BUG_SIGNATURES[bug]
-        if (finding.classification, finding.endpoint) == (classification, endpoint) and (
-            parameter is None or finding.parameter == parameter
-        ):
-            return bug
-    return None
 
 
 def recovery_by_task(state: Dict[str, Any]) -> Dict[str, bool]:
@@ -283,7 +264,7 @@ async def run_single_scenario(
             status=f.status,
             classification=f.classification,
             endpoint=f.endpoint,
-            matched_seeded_bug=match_finding_to_bug(f, target["bugs"]),
+            matched_seeded_bug=match_finding(f, target["bugs"]),
             has_valid_evidence=bool(f.evidence_ids) and all(e in evidence for e in f.evidence_ids),
             has_repro_command=bool(f.repro),
         )

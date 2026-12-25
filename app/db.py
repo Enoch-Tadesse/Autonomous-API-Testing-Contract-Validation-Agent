@@ -220,3 +220,11 @@ def get_report(run_id: str, db_path: str = DEFAULT_DB_PATH) -> Optional[Dict[str
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT * FROM reports WHERE run_id = ?", (run_id,)).fetchone()
         return dict(row) if row else None
+
+
+def delete_run(run_id: str, db_path: str = DEFAULT_DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        for table in ("decisions", "evidence", "findings", "reports"):
+            conn.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,))
+        conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+        conn.commit()

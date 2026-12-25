@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+from contextvars import ContextVar
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 import httpx
@@ -23,6 +24,9 @@ class ToolResult(BaseModel):
 
 
 _test_client: Optional[httpx.AsyncClient] = None
+
+# Set for a run whose target lives in this process, so that its requests never touch the network
+run_transport: ContextVar[Optional[httpx.AsyncBaseTransport]] = ContextVar("run_transport", default=None)
 
 
 class HttpGateState:
@@ -118,7 +122,7 @@ async def execute_http_request(
                     timeout=timeout_s,
                 )
             else:
-                async with httpx.AsyncClient(timeout=timeout_s) as client:
+                async with httpx.AsyncClient(timeout=timeout_s, transport=run_transport.get()) as client:
                     resp = await client.request(
                         method=method,
                         url=args.url,

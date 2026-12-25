@@ -1,0 +1,50 @@
+openapi: 3.0.3
+info: {title: Corner Shop, version: 2025-01-02}
+servers: [{url: "https://shop.example/shop"}]
+paths:
+  /products:
+    get:
+      summary: List products
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 10}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/List"}}}}
+        "400": {description: bad}
+  /products/{pid}:
+    parameters: [{name: pid, in: path, required: true, schema: {type: integer}}]
+    get:
+      summary: Get one product
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Product"}}}}
+        "400": {description: bad}
+        "404": {description: none}
+    delete:
+      summary: Remove a product
+      responses: {"204": {description: gone}}
+  /me:
+    get:
+      summary: Who am I
+      security: [{shopKey: []}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object}}}}
+        "401": {description: no}
+  /search:
+    get:
+      summary: Search products
+      parameters: [{name: q, in: query, required: true, example: tea, schema: {type: string}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/List"}}}}
+        "400": {description: bad}
+components:
+  securitySchemes: {shopKey: {type: apiKey, in: header, name: X-Shop-Key}}
+  schemas:
+    List: {type: object, required: [items], properties: {items: {type: array, items: {$ref: "#/components/schemas/Product"}}, count: {type: integer}}}
+    Product:
+      type: object
+      required: [id, price, secret]
+      properties:
+        id: {type: integer}
+        price: {type: number, minimum: 0, exclusiveMinimum: true}
+        parent: {nullable: true, type: object, allOf: [{$ref: "#/components/schemas/Product"}]}
+        secret: {type: string, writeOnly: true}
