@@ -62,7 +62,7 @@ def test_untestable_tasks_are_skipped_with_a_reason(endpoints):
     tasks = generate_subtasks(endpoints)
     skip_untestable(tasks, allow_mutating=False, auth_token=None)
     notes = {t.test_case.method: t.note for t in tasks if t.category == "normal"}
-    assert "mutating" in notes["PUT"] and "auth_token" in notes["GET"]
+    assert "changes data" in notes["PUT"] and "valid token" in notes["GET"]
     # Checking that a missing token is rejected does not need a valid one
     assert all(t.status == "pending" for t in tasks if t.category == "auth")
 

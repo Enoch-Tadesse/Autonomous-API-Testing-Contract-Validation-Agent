@@ -105,3 +105,26 @@ async def test_evaluate_semantic_check_no_llm_fallback():
     assert res.answers_subtask is True
     assert res.evidence_ids == ["e_0003"]
 
+
+
+@pytest.mark.unit
+async def test_secrets_in_a_response_are_not_sent_to_the_model():
+    prompts = []
+
+    class Model:
+        def with_structured_output(self, schema):
+            return self
+
+        async def ainvoke(self, prompt):
+            prompts.append(prompt)
+            return SemanticVerdict(answers_subtask=True, supports_claim=True, rationale="ok")
+
+    response = {
+        "status": 200, "headers": {"set-cookie": "sid=cookie-secret", "content-type": "application/json"},
+        "body": {"access_token": "token-secret", "email": "ada@example.com", "name": "Corner Shop"},
+    }
+    evidence = Evidence(evidence_id="ev_1", tool="http_request", status="ok", response=response)
+    subtask = SubTask(id="t1", endpoint="GET /me", category="normal", objective="Check the profile")
+    await evaluate_semantic_check(subtask, evidence, llm=Model())
+    assert "Corner Shop" in prompts[0]
+    assert not [secret for secret in ("cookie-secret", "token-secret", "ada@example.com") if secret in prompts[0]]

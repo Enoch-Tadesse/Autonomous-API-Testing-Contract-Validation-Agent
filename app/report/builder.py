@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel
@@ -121,6 +122,24 @@ def classify_result(
     range_fail = next((c for c in failed_checks if c.name == "range"), None)
     pag_fail = next((c for c in failed_checks if c.name == "pagination"), None)
 
+    # A refusal of an input that the agent made up, or of the credential it was given, says nothing about the API
+    case = subtask.test_case
+    actual = re.search(r"got (\d{3})$", status_fail.detail) if status_fail else None
+    if case and actual:
+        wants_success = any(200 <= code < 300 for code in case.expectation.status_codes)
+        reason = None
+        if case.guessed and int(actual[1]) in (400, 404, 409, 410, 422):
+            reason = f"the contract gives no example for {', '.join(case.guessed)}, so the agent had to make one up"
+        elif case.headers and wants_success and int(actual[1]) in (401, 403):
+            reason = "the API refused the token it was given"
+        if reason:
+            return Critique(
+                subtask_id=subtask.id,
+                issue_type="ambiguous_contract",
+                feedback=f"The API answered {actual[1]}, but {reason}.",
+                suggested_action="accept",
+            )
+
     if status_fail and subtask.test_case and subtask.test_case.expectation:
         exp_codes = subtask.test_case.expectation.status_codes
         if 200 in exp_codes and not any(c in exp_codes for c in (400, 422)):
@@ -167,11 +186,11 @@ class ToolInvocation(BaseModel):
 
 
 class RecommendationItem(BaseModel):
-    title: str = Field(description="Short title of the recommendation")
-    description: str = Field(description="Detailed engineering recommendation to remediate the defect or contract mismatch")
+    title: str = Field(description="What to change, in up to eight words")
+    description: str = Field(description="One plain sentence that says how to fix it")
 
 
 class ReportNarrative(BaseModel):
-    summary: str = Field(description="Executive technical summary of testing outcomes, defect findings, and contract compliance")
-    recommendations: List[RecommendationItem] = Field(default_factory=list, description="Actionable recommendations for engineering")
+    summary: str = Field(description="At most two plain sentences about what works and what is broken")
+    recommendations: List[RecommendationItem] = Field(default_factory=list, description="At most one per finding")
 

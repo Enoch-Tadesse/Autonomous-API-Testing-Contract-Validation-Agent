@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import Any, List, Optional
 from pydantic import BaseModel, Field
 from app.agent.state import Evidence, SubTask
+from app.validation.redact import redact_data
 
 
 class SemanticVerdict(BaseModel):
@@ -48,7 +49,7 @@ async def evaluate_semantic_check(
         endpoint=subtask.endpoint,
         evidence_id=evidence.evidence_id,
         request=evidence.request,
-        response=str(evidence.response)[:6000],
+        response=str(redact_data(evidence.response))[:6000],
     )
 
     if hasattr(structured_llm, "ainvoke"):

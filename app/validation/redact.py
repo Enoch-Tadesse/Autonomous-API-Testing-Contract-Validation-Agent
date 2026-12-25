@@ -25,6 +25,8 @@ EMAIL_PATTERN = re.compile(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+')
 PHONE_PATTERN = re.compile(r'(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}')
 TOKEN_PATTERN = re.compile(r'(?i)\b(?:token|tok|secret|api[_-]?key)[_-][A-Za-z0-9_-]+\b')
 
+HEADER_PATTERN = re.compile(r'(?i)key|token|auth|secret|cookie|session|password|signature|credential')
+
 
 def redact_string(text: str) -> str:
     if not isinstance(text, str):
@@ -47,6 +49,12 @@ def redact_data(data: Any) -> Any:
         redacted_dict: Dict[str, Any] = {}
         for key, value in data.items():
             key_lower = str(key).lower()
+            if key_lower == "headers" and isinstance(value, dict):  # an API can take its key in any header
+                redacted_dict[key] = {
+                    name: "[REDACTED_SECRET]" if HEADER_PATTERN.search(str(name)) else redact_data({name: content})[name]
+                    for name, content in value.items()
+                }
+                continue
             if key_lower in SENSITIVE_KEYS or any(s in key_lower for s in ("token", "secret", "password", "auth", "cookie", "api_key", "x-api")):
                 redacted_dict[key] = "[REDACTED_SECRET]"
             else:

@@ -57,16 +57,21 @@ def postman_tasks(
     return tasks
 
 
-def skip_untestable(tasks: Iterable[SubTask], allow_mutating: bool, auth_token: Optional[str]) -> None:
+def skip_untestable(
+    tasks: Iterable[SubTask], allow_mutating: bool, auth_token: Optional[str], endpoints: Iterable[Endpoint] = ()
+) -> None:
     """Record tests this run cannot perform up front instead of spending budget on them."""
+    unsupported = {f"{e.method} {e.path}" for e in endpoints if e.security and not e.auth.header}
     for task in tasks:
         case = task.test_case
         if task.status != "pending" or not case:
             continue
         if case.method.upper() in MUTATING_METHODS and not allow_mutating:
-            task.note = "Skipped: mutating requests are disabled (set allow_mutating to run them)"
-        elif not auth_token and case.headers.get("Authorization") == f"Bearer {DEFAULT_AUTH_TOKEN}":
-            task.note = "Skipped: this endpoint needs a valid token (set auth_token to run it)"
+            task.note = "Skipped, because this kind of request changes data."
+        elif task.endpoint in unsupported:
+            task.note = "Skipped, because the agent can't send this kind of credential."
+        elif not auth_token and any(value.endswith(DEFAULT_AUTH_TOKEN) for value in case.headers.values()):
+            task.note = "Skipped, because this endpoint needs a valid token."
         else:
             continue
         task.status = "completed"

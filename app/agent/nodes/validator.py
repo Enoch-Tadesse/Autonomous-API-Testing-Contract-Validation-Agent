@@ -161,7 +161,12 @@ def make_validator(llm_factory: Callable[[], Any]):
         claims_to_add: List[Claim] = []
         det_passed = all(c.passed for c in checks) if checks else False
 
-        if det_passed and current_task and current_ev:
+        # Optional cap on model reviews. Each reviewed response that passes completes one task.
+        review_limit = (state.get("config") or {}).get("max_semantic_reviews")
+        reviewed = sum(1 for t in plan.values() if t.outcome == "pass")
+        review_allowed = review_limit is None or reviewed < review_limit
+
+        if det_passed and review_allowed and current_task and current_ev:
             try:
                 llm = llm_factory()
                 verdict: SemanticVerdict = await evaluate_semantic_check(
@@ -281,6 +286,12 @@ def make_validator(llm_factory: Callable[[], Any]):
                         if evidence_dict[eid].request.get("url") and command not in repro:
                             repro.insert(0, command)
 
+            # A request without any token shows missing access control better than one with a wrong token
+            if classification == "auth_defect" and f_key in findings:
+                earlier = findings[f_key].repro
+                if earlier and not any("Authorization" in command for command in earlier):
+                    repro = earlier
+
             # Say which value caused the failure, not only what came back
             case = current_task.test_case
             if case and case.mutated_field and classification in ("contract_violation", "server_error"):
@@ -373,11 +384,12 @@ def make_validator(llm_factory: Callable[[], Any]):
         ):
             if current_task:
                 current_task.status = "completed"
-                if critique.issue_type == "infra_failure" or (last_exec and last_exec.status in ("timeout", "tool_error")):
+                # Only a defect counts against the API. Anything else means that the test gave no answer.
+                if critique.issue_type == "api_defect" and not (last_exec and last_exec.status in ("timeout", "tool_error")):
+                    current_task.outcome = "fail"
+                else:
                     current_task.outcome = "inconclusive"
                     current_task.note = critique.feedback
-                else:
-                    current_task.outcome = "fail"
         elif critique.suggested_action == "replan" and budget.replans_used >= budget.max_replans:
             if current_task:
                 current_task.status = "completed"

@@ -1,10 +1,37 @@
 from __future__ import annotations
+import base64
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 from app.agent.state import Category, Expectation, SubTask, TestCase
 from app.spec.parser import Endpoint
 
 
 DEFAULT_AUTH_TOKEN = "test_token"
+FORMAT_VALUES = {
+    "date": "2025-01-15", "date-time": "2025-01-15T12:00:00Z", "time": "12:00:00Z",
+    "uuid": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "email": "test@example.com",
+    "uri": "https://example.com", "url": "https://example.com", "ipv4": "192.0.2.1", "hostname": "example.com",
+}
+
+
+def _is_given(param: Dict[str, Any]) -> bool:
+    """Whether the contract itself says which value to use."""
+    schema = param.get("schema") or {}
+    in_range = param.get("in") == "query" and schema.get("type") in ("integer", "number") and (
+        "minimum" in schema and "maximum" in schema)  # any value between documented limits is valid
+    return in_range or "example" in param or "example" in schema or "default" in schema or bool(schema.get("enum"))
+
+
+def _guessed_inputs(endpoint: Endpoint) -> List[str]:
+    """Inputs that had to be made up. A refusal of one of these says nothing about the API."""
+    names = [
+        p["name"] for p in endpoint.parameters
+        if not _is_given(p) and (p.get("in") == "path" or (p.get("in") == "query" and p.get("required")))
+    ]
+    content = (endpoint.request_body or {}).get("content", {}).get("application/json", {})
+    if endpoint.request_body and "example" not in content and "example" not in content.get("schema", {}):
+        names.append("body")
+    return names
 
 
 def _get_normal_value(schema: Dict[str, Any], param: Optional[Dict[str, Any]] = None) -> Any:
@@ -27,7 +54,9 @@ def _get_normal_value(schema: Dict[str, Any], param: Optional[Dict[str, Any]] = 
         return (min_v + max_v) / 2.0
     elif p_type == "boolean":
         return True
-    return "sample_value"
+    elif p_type == "array":
+        return [_get_normal_value(schema.get("items") or {})]
+    return FORMAT_VALUES.get(schema.get("format"), "sample_value")
 
 
 def _build_baseline_query(endpoint: Endpoint) -> Dict[str, Any]:
@@ -37,18 +66,20 @@ def _build_baseline_query(endpoint: Endpoint) -> Dict[str, Any]:
         if p.get("in") != "query":
             continue
 
-        schema = p.get("schema", {})
-        name = p["name"]
-
-        query[name] = _get_normal_value(schema, p)
+        # An optional parameter without a known value is left out instead of being filled with a guess
+        if p.get("required") or _is_given(p):
+            query[p["name"]] = _get_normal_value(p.get("schema", {}), p)
 
     return query
 
 
 def _auth_headers(endpoint: Endpoint, auth_token: Optional[str]) -> Dict[str, str]:
-    if not endpoint.security:
+    if not endpoint.security or not endpoint.auth.header:
         return {}
-    return {"Authorization": f"Bearer {auth_token or DEFAULT_AUTH_TOKEN}"}
+    credential = auth_token or DEFAULT_AUTH_TOKEN
+    if endpoint.auth.prefix == "Basic " and ":" in credential:
+        credential = base64.b64encode(credential.encode()).decode()
+    return {endpoint.auth.header: f"{endpoint.auth.prefix}{credential}"}
 
 
 def _value_from_schema(schema: Dict[str, Any]) -> Any:
@@ -64,8 +95,10 @@ def _value_from_schema(schema: Dict[str, Any]) -> Any:
 
 
 def _build_baseline_body(endpoint: Endpoint) -> Any:
-    content = (endpoint.request_body or {}).get("content", {})
-    schema = content.get("application/json", {}).get("schema")
+    content = (endpoint.request_body or {}).get("content", {}).get("application/json", {})
+    if "example" in content:
+        return content["example"]
+    schema = content.get("schema")
     return _value_from_schema(schema) if schema else None
 
 
@@ -144,16 +177,10 @@ def generate_parameter_test_cases(
         remove: bool = False,
     ) -> TestCase:
 
-        path = _build_baseline_path(endpoint)
+        path = _build_baseline_path(endpoint, {param_name: value} if location == "path" else None)
         query = _build_baseline_query(endpoint)
 
-        if location == "path":
-            if not remove:
-                path = path.replace(
-                    f"{{{param_name}}}",
-                    str(value),
-                )
-        else:
+        if location == "query":
             if remove:
                 query.pop(param_name, None)
             else:
@@ -171,6 +198,7 @@ def generate_parameter_test_cases(
             mutated_value=value,
             minimum=min_val if p_type in ("integer", "number") else None,
             maximum=max_val if p_type in ("integer", "number") else None,
+            guessed=[name for name in _guessed_inputs(endpoint) if name != param_name],
         )
 
     # 1. Missing required parameter.
@@ -189,12 +217,13 @@ def generate_parameter_test_cases(
     # Null is sent as an empty value. That is valid for free text, so only test it where it cannot be.
     is_typed = p_type in ("integer", "number", "boolean")
     is_restricted = is_typed or bool(schema.get("enum"))
+    # Many APIs treat an empty optional parameter as absent, so accepting one is a suspicion at most.
     if location == "query" and (is_restricted or schema.get("minLength", 0) > 0):
         cases.append(
             make_case(
                 value=None,
-                expectation=bad_exp,
-                assert_status=assert_bad_status,
+                expectation=bad_exp if is_required else bad_exp.model_copy(update={"basis": "inferred_prose"}),
+                assert_status=assert_bad_status and is_required,
             )
         )
 
@@ -254,7 +283,7 @@ def generate_parameter_test_cases(
 
     return cases
 
-def _build_baseline_path(endpoint: Endpoint) -> str:
+def _build_baseline_path(endpoint: Endpoint, values: Optional[Dict[str, Any]] = None) -> str:
     path = endpoint.path
 
     for param in endpoint.parameters:
@@ -262,9 +291,9 @@ def _build_baseline_path(endpoint: Endpoint) -> str:
             continue
 
         name = param["name"]
-        value = _get_normal_value(param.get("schema", {}), param)
+        value = (values or {}).get(name, _get_normal_value(param.get("schema", {}), param))
 
-        path = path.replace(f"{{{name}}}", str(value))
+        path = path.replace(f"{{{name}}}", quote(str(value), safe=""))
 
     return path
 
@@ -290,6 +319,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint, auth_token: Optional[str] = N
         headers=normal_headers,
         body=normal_body,
         expectation=normal_exp,
+        guessed=_guessed_inputs(endpoint),
     )
     subtasks.append(SubTask(
         id=f"t_{task_idx:03d}",
@@ -352,7 +382,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint, auth_token: Optional[str] = N
             task_idx += 1
 
     # 4. Auth checks if security required
-    if endpoint.security:
+    if endpoint.security and endpoint.auth.header:
         exp_401 = endpoint.expectations.get(401)
         auth_exp = exp_401 or Expectation(
             status_codes=[401],
@@ -366,6 +396,7 @@ def generate_endpoint_subtasks(endpoint: Endpoint, auth_token: Optional[str] = N
             query=_build_baseline_query(endpoint),
             headers={},
             expectation=auth_exp,
+            guessed=_guessed_inputs(endpoint),
         )
         subtasks.append(SubTask(
             id=f"t_{task_idx:03d}",
@@ -382,8 +413,9 @@ def generate_endpoint_subtasks(endpoint: Endpoint, auth_token: Optional[str] = N
             method=endpoint.method,
             path=normal_path,
             query=_build_baseline_query(endpoint),
-            headers={"Authorization": "invalid_token"},
+            headers={endpoint.auth.header: "invalid_token"},
             expectation=auth_exp,
+            guessed=_guessed_inputs(endpoint),
         )
         subtasks.append(SubTask(
             id=f"t_{task_idx:03d}",

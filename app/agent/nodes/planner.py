@@ -50,7 +50,7 @@ def make_planner(llm_factory: Callable[[], Any]):
             generated = generate_subtasks(endpoints, auth_token)
             generated += postman_tasks(state.get("postman"), endpoints, generated, auth_token)
             generated += list(state.get("seed_tasks") or [])
-            skip_untestable(generated, config.get("allow_mutating", False), auth_token)
+            skip_untestable(generated, config.get("allow_mutating", False), auth_token, endpoints)
             for t in generated:
                 plan[t.id] = t
 

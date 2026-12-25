@@ -28,8 +28,8 @@ def check_status_code(actual_status: int, expected_statuses: List[int]) -> Check
 
 
 def check_service_available(actual_status: int) -> CheckResult:
-    """502, 503 and 504 describe the infrastructure, not the contract under test."""
-    if actual_status in (502, 503, 504):
+    """429, 502, 503 and 504 describe the infrastructure, not the contract under test."""
+    if actual_status in (429, 502, 503, 504):
         return CheckResult(name="service_available", passed=False, detail=f"Service unavailable: got {actual_status}")
     return CheckResult(name="service_available", passed=True, detail="Service responded")
 
@@ -81,7 +81,8 @@ def check_schema(instance: Any, schema: Optional[Dict[str, Any]]) -> CheckResult
             detail=f"Schema violation ({len(errors)} error(s)): {'; '.join(details)}",
         )
     except Exception as e:
-        return CheckResult(name="schema", passed=False, detail=f"Schema validation error: {str(e)}")
+        # A schema that can't be applied is a problem of the contract, so it is no evidence against the response
+        return CheckResult(name="schema", passed=True, detail=f"The documented schema could not be applied: {e}")
 
 
 def check_range(

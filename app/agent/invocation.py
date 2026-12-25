@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import re
 import shlex
 from typing import Any, Dict
 from urllib.parse import urlencode
@@ -35,8 +36,9 @@ def curl_command(request: Dict[str, Any]) -> str:
         url += ("&" if "?" in url else "?") + urlencode(pairs, doseq=True)
     parts = ["curl", "-X", str(request.get("method", "GET")).upper(), shlex.quote(url)]
     for name, value in (request.get("headers") or {}).items():
-        if name.lower() == "authorization" and "REDACTED" in str(value):
-            parts += ["-H", '"Authorization: Bearer $API_TOKEN"']
+        if "REDACTED" in str(value):
+            prefix = "Bearer " if name.lower() == "authorization" else ""
+            parts += ["-H", f'"{re.sub(r"[^A-Za-z0-9_-]", "", name)}: {prefix}$API_TOKEN"']
         else:
             parts += ["-H", shlex.quote(f"{name}: {value}")]
     if request.get("body") is not None:

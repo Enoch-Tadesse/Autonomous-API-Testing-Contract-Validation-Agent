@@ -29,6 +29,7 @@ class TestCase(BaseModel):
     mutated_value: Optional[Any] = None
     minimum: Optional[float] = None      # documented bounds of the mutated field
     maximum: Optional[float] = None
+    guessed: list[str] = []              # inputs whose values the contract doesn't give, so they are made up
 
     def model_post_init(self, __context: Any) -> None:
         if not self.path and self.endpoint:

@@ -3,9 +3,15 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 import yaml
-import jsonref
 from pydantic import BaseModel, Field
 from app.agent.state import Expectation
+from app.spec.contract import resolve_contract
+
+
+class AuthMethod(BaseModel):
+    """How an endpoint takes its credential. header is None if the agent can't send it."""
+    header: Optional[str] = "Authorization"
+    prefix: str = "Bearer "
 
 
 class Endpoint(BaseModel):
@@ -17,10 +23,28 @@ class Endpoint(BaseModel):
     request_body: Optional[Dict[str, Any]] = None
     expectations: Dict[int | str, Expectation] = Field(default_factory=dict)
     security: List[Dict[str, Any]] = Field(default_factory=list)
+    auth: AuthMethod = Field(default_factory=AuthMethod)
 
 
 def _escape_ref_path(path: str) -> str:
     return path.replace("~", "~0").replace("/", "~1")
+
+
+def _auth_method(security: List[Dict[str, Any]], schemes: Dict[str, Any]) -> AuthMethod:
+    unsupported = None
+    for requirement in security:
+        for name in requirement:
+            scheme = schemes.get(name) or {}
+            kind, http_scheme = scheme.get("type"), str(scheme.get("scheme", "bearer")).lower()
+            if kind == "apiKey" and scheme.get("in") == "header":
+                return AuthMethod(header=scheme.get("name") or "X-API-Key", prefix="")
+            if kind == "http" and http_scheme == "basic":
+                return AuthMethod(prefix="Basic ")
+            if kind == "apiKey" or (kind == "http" and http_scheme != "bearer") or kind == "mutualTLS":
+                unsupported = AuthMethod(header=None)
+                continue
+            return AuthMethod()
+    return unsupported or AuthMethod()
 
 
 def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
@@ -38,12 +62,12 @@ def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
     else:
         raw_data = spec_input
 
-    # Resolve $ref pointers
-    resolved_data = jsonref.replace_refs(raw_data, proxies=False)
+    resolved_data = resolve_contract(raw_data)
 
     endpoints: List[Endpoint] = []
     paths: Dict[str, Any] = resolved_data.get("paths", {})
-    global_security = resolved_data.get("security", [])
+    global_security = resolved_data.get("security") or []
+    schemes = resolved_data["components"]["securitySchemes"]
 
     for path, path_item in paths.items():
         if not isinstance(path_item, dict):
@@ -57,7 +81,9 @@ def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
                 continue
 
             op_params = list(common_params) + list(op.get("parameters", []))
-            op_security = op.get("security", global_security)
+            op_security = op.get("security", global_security) or []
+            if {} in op_security:  # the credential is optional
+                op_security = []
 
             # Build expectations from documented responses
             expectations: Dict[int | str, Expectation] = {}
@@ -73,6 +99,9 @@ def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
                     codes = [status_code]
                 except ValueError:
                     codes = [200]
+                    if str(status_key).upper() == "2XX":
+                        status_code = 200
+                        codes = [200, 201, 202, 204]
 
                 schema = None
                 content_types = resp_obj.get("content", {})
@@ -105,6 +134,7 @@ def parse_openapi(spec_input: Union[str, Dict[str, Any]]) -> List[Endpoint]:
                 request_body=req_body,
                 expectations=expectations,
                 security=op_security,
+                auth=_auth_method(op_security, schemes),
             )
             endpoints.append(endpoint)
 
