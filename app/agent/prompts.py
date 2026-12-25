@@ -72,7 +72,8 @@ Findings summary:
 Evidence summary:
 {evidence_text}
 
-Draft an executive narrative report:
-1. `summary`: A high-level technical summary of testing outcomes, defect root causes, and contract stability.
-2. `recommendations`: Actionable recommendations for the engineering team to resolve identified defects.
+Write for a developer who has not seen these tests. Use short sentences, everyday words and no jargon.
+1. `summary`: At most two sentences: what works, and what is broken. Don't list every finding, because the report does.
+2. `recommendations`: At most one per finding. The title says what to change in up to eight words, and the
+   description says how in one sentence. Leave this empty if there are no findings.
 """

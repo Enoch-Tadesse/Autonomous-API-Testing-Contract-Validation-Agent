@@ -9,9 +9,10 @@ from typing import Any, Callable, Dict, List, Optional
 from app.agent.state import AgentState, Claim, RouteDecision
 from app.agent.budget import budget_exhausted
 from app.agent.decisions import log_decision
-from app.report.builder import ReportNarrative, RecommendationItem
+from app.report.builder import ReportNarrative
 from app.report.citations import validate_citations
 from app.report.render import render_report_markdown, render_report_json
+from app.report.wording import explain
 from app.validation.redact import redact_data
 
 
@@ -41,7 +42,9 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
             findings = dict(state.get("findings") or {})
             confirmed_cnt = sum(1 for f in findings.values() if f.status == "confirmed")
             suspected_cnt = sum(1 for f in findings.values() if f.status == "suspected")
-            findings_text = "\n".join(f"- [{f.status}] {f.classification} on {f.endpoint}: expected {f.expected}, got {f.actual}" for f in list(findings.values())[:10])
+            findings_text = "\n".join(
+                f"- [{f.status}] {f.endpoint}: {'. '.join(explain(f))}" for f in list(findings.values())[:10]
+            )
             evidence_text = f"Collected {len(evidence_dict)} evidence records across {len(tool_calls)} tool calls."
             prompt = SYNTHESIZER_PROMPT.format(
                 run_id=state.get("run_id", "run_synth"),
@@ -60,15 +63,7 @@ def make_synthesizer(llm_factory: Callable[[], Any]):
             logger.warning("LLM narrative failed, using the default summary: %s", exc)
 
         if not narrative:
-            narrative = ReportNarrative(
-                summary="Validation completed with automated findings and evidence.",
-                recommendations=[
-                    RecommendationItem(
-                        title="Continuous Validation",
-                        description="Enforce schema validation and boundary checks on CI/CD pipelines.",
-                    )
-                ]
-            )
+            narrative = ReportNarrative(summary="")  # the report has its own headline
 
         state_for_render = {
             **state,
