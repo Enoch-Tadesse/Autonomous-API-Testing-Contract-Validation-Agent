@@ -44,6 +44,33 @@ without it and logs a warning.
 
 Timeouts, 503 responses and empty responses count as infrastructure problems, not as defects.
 
+## Website
+
+Open `http://localhost:8000` once the server is running (see below). From the landing page you
+can take a short tour or go straight to a page. Every run needs your own Gemini API key, which you can add right before
+you start.
+
+- **Demo** (`/demo`): hide bugs in a small restaurant API and watch the agent look for them. It isn't told which you chose.
+- **Your API** (`/live`): upload or paste an OpenAPI 3 file, enter the address of the running API and choose the endpoints. You
+  see the planned tests before anything is sent. Requests that change data are off unless you allow them.
+
+Your Gemini key and API token are kept in memory for that run. They aren't written to the database, the reports or the
+browser's storage. Responses from your API are sent to Gemini for review, after known secret formats, email addresses
+and phone numbers are removed. The model reviews the first 10 passing responses, to stay within Gemini's free tier.
+
+### Putting it online
+
+On [Render](https://render.com), choose New, then Blueprint, and connect this repository. `render.yaml` sets up
+everything on the free plan, which sleeps after 15 minutes without visitors and takes about a minute to wake up.
+
+Anywhere else, run the Docker image behind HTTPS as a single instance, with these variables:
+
+| Variable | Purpose |
+|---|---|
+| `PUBLIC_SITE=1` | Limits runs to APIs on the public internet, never changes data, and turns off `POST /runs`, resuming and document uploads |
+| `PUBLIC_URL` | The site's address, used in the `curl` commands (not needed on Render) |
+| `MAX_WEB_RUNS` | How many runs can happen at once (5 by default) |
+
 ## Quick start
 
 Needs Python 3.14.
@@ -86,6 +113,9 @@ Inside a container, `localhost` is the container itself. On Linux, add `--networ
 | `POST /runs/{id}/resume` | Answer a question from the agent |
 | `POST /runs/{id}/documents` | Add a Markdown, text, PDF or DOCX file to the search index |
 | `DELETE /runs/{id}` | Cancel a run |
+| `POST /web/contract` | Preview the tests for a contract |
+| `POST /web/runs/demo`, `POST /web/runs/custom` | Start a website run with the key in `X-Gemini-Key` |
+| `GET /web/runs/{id}/events` | Tests, findings and verdict of a website run (server-sent events) |
 
 `POST /runs` accepts:
 
@@ -125,7 +155,9 @@ RUN_LLM_TESTS=1 python -m pytest tests/e2e -k X01         # one scenario with a 
 - **The Python tool is not a secure sandbox.** `run_python` limits memory and time, hides environment variables and
   blocks simple network and file access, but determined code can get around that. Run the agent in a container if you
   don't trust the model or the API being tested.
-- The server has no authentication. Don't expose it to the internet.
+- The server has no authentication. Don't expose it to the internet unless `PUBLIC_SITE=1` is set.
+- Only OpenAPI 3 contracts with JSON bodies are supported. API keys sent in the query string aren't, so those tests are
+  skipped.
 - Mutating tests don't clean up the data they create.
 - Requirements in prose are only compared with the spec's numeric limits. Source comparison only covers whether
   parameters of FastAPI-style routes are required.

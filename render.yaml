@@ -1,0 +1,13 @@
+# Hosts the website on Render: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: api-testing-agent
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass # wait for the tests on GitHub
+    envVars:
+      - key: PUBLIC_SITE # strangers can reach this server
+        value: "1"
+      - key: MAX_WEB_RUNS # the free plan has a tenth of a CPU
+        value: "2"

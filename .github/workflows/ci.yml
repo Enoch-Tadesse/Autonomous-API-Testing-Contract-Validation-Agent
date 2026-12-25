@@ -38,3 +38,5 @@ jobs:
           docker run -d --name agent -p 8000:8000 api-testing-agent
           curl --fail --silent --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/health \
             || { docker logs agent; exit 1; }
+          curl --fail --silent --output /dev/null http://localhost:8000/
+          curl --fail --silent --output /dev/null http://localhost:8000/web/config
